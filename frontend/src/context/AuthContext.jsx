@@ -7,9 +7,10 @@ export const AuthProvider = ({ children }) => {
     const [token, setToken] = useState(localStorage.getItem('token') || null);
     const [user, setUser] = useState(() => {
         const storedEmail = localStorage.getItem('userEmail');
+        const storedId = localStorage.getItem('userId') || '';
         const storedRole = localStorage.getItem('userRole') || (storedEmail === 'admin@placement.edu' ? 'admin' : 'user');
         const storedName = localStorage.getItem('userName') || '';
-        return storedEmail ? { email: storedEmail, role: storedRole, username: storedName } : null;
+        return storedEmail ? { id: storedId, _id: storedId, email: storedEmail, role: storedRole, username: storedName } : null;
     });
 
     useEffect(() => {
@@ -17,17 +18,19 @@ export const AuthProvider = ({ children }) => {
             localStorage.setItem('token', token);
             axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
             const storedEmail = localStorage.getItem('userEmail');
+            const storedId = localStorage.getItem('userId') || '';
             const storedRole = localStorage.getItem('userRole') || (storedEmail === 'admin@placement.edu' ? 'admin' : 'user');
             const storedName = localStorage.getItem('userName') || '';
             if (storedEmail) {
-                setUser({ email: storedEmail, role: storedRole, username: storedName });
+                setUser({ id: storedId, _id: storedId, email: storedEmail, role: storedRole, username: storedName });
                 if (storedRole === 'admin') {
                     localStorage.setItem('placement_admin_token', token);
-                    localStorage.setItem('placement_admin_user', JSON.stringify({ email: storedEmail, role: 'admin', name: storedName || 'Placement Admin' }));
+                    localStorage.setItem('placement_admin_user', JSON.stringify({ id: storedId, email: storedEmail, role: 'admin', name: storedName || 'Placement Authority' }));
                 }
             }
         } else {
             localStorage.removeItem('token');
+            localStorage.removeItem('userId');
             localStorage.removeItem('userEmail');
             localStorage.removeItem('userRole');
             localStorage.removeItem('userName');
@@ -38,19 +41,24 @@ export const AuthProvider = ({ children }) => {
         }
     }, [token]);
 
-    const login = (jwtToken, email, role = 'user', username = '') => {
+    const login = (jwtToken, email, role = 'user', username = '', userId = '') => {
         const effectiveRole = role === 'admin' || email.toLowerCase() === 'admin@placement.edu' ? 'admin' : 'user';
+        const effectiveId = userId || email;
         setToken(jwtToken);
+        localStorage.setItem('userId', effectiveId);
         localStorage.setItem('userEmail', email);
         localStorage.setItem('userRole', effectiveRole);
         localStorage.setItem('userName', username || '');
-        
+
         if (effectiveRole === 'admin') {
             localStorage.setItem('placement_admin_token', jwtToken);
-            localStorage.setItem('placement_admin_user', JSON.stringify({ email, role: 'admin', name: username || 'Placement Admin' }));
+            localStorage.setItem('placement_admin_user', JSON.stringify({ id: effectiveId, email, role: 'admin', name: username || 'Placement Authority' }));
+        } else {
+            localStorage.removeItem('placement_admin_token');
+            localStorage.removeItem('placement_admin_user');
         }
 
-        setUser({ email, role: effectiveRole, username: username || '' });
+        setUser({ id: effectiveId, _id: effectiveId, email, role: effectiveRole, username: username || '' });
     };
 
     const logout = () => {

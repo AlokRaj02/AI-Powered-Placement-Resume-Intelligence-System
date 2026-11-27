@@ -35,20 +35,11 @@ const AuthModal = ({ isOpen, onClose, initialMode = 'login', initialRole = 'user
     const [msg, setMsg] = useState('');
     const [loading, setLoading] = useState(false);
 
-    // Switch between Candidate and Admin role
+    // Switch between Student and Teacher/Authority role
     const handleRoleSwitch = (targetRole) => {
         setRoleChoice(targetRole);
         setError('');
         setMsg('');
-        if (targetRole === 'admin') {
-            if (mode === 'login' && (!email || email === 'candidate@university.edu')) {
-                setEmail('admin@placement.edu');
-                setPassword('admin123');
-            }
-        } else {
-            if (email === 'admin@placement.edu') setEmail('');
-            if (password === 'admin123') setPassword('');
-        }
     };
 
     if (!isOpen) return null;
@@ -64,31 +55,26 @@ const AuthModal = ({ isOpen, onClose, initialMode = 'login', initialRole = 'user
                     loginAsRole: roleChoice 
                 });
                 
-                login(res.data.token, res.data.email, res.data.role, res.data.username);
+                login(res.data.token, res.data.email, res.data.role, res.data.username, res.data.id);
                 onClose();
 
-                // If logged in as admin, redirect directly to the Placement Admin Console
+                // If logged in as placement authority, redirect directly to the Authority Portal
                 if (res.data.role === 'admin') {
-                    navigate('/admin');
+                    navigate('/placement/admin');
                 }
             } else if (mode === 'register') {
+                // Public registration is strictly for Students / Candidates only
                 const res = await axios.post('/api/auth/register', { 
                     username, 
                     email, 
                     dob, 
                     password, 
                     phone_number: phone,
-                    role: roleChoice,
-                    designation: roleChoice === 'admin' ? designation : undefined,
-                    department: roleChoice === 'admin' ? department : undefined
+                    role: 'user'
                 });
 
-                login(res.data.token, res.data.email, res.data.role, res.data.username);
+                login(res.data.token, res.data.email, res.data.role, res.data.username, res.data.id);
                 onClose();
-
-                if (res.data.role === 'admin') {
-                    navigate('/admin');
-                }
             } else if (mode === 'forgot') {
                 const res = await axios.post('/api/auth/forgot-password', { email });
                 setMsg(res.data.message);
@@ -121,22 +107,22 @@ const AuthModal = ({ isOpen, onClose, initialMode = 'login', initialRole = 'user
                 <div style={{ textAlign: 'center', marginBottom: '1.25rem' }}>
                     <h2 style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-color)', marginBottom: '0.2rem' }}>
                         {mode === 'login' 
-                            ? (roleChoice === 'admin' ? 'ADMINISTRATOR SIGN IN' : 'CANDIDATE SIGN IN') 
+                            ? (roleChoice === 'admin' ? 'TEACHER / AUTHORITY SIGN IN' : 'STUDENT SIGN IN') 
                             : mode === 'register' 
-                                ? (roleChoice === 'admin' ? 'ADMINISTRATOR REGISTRATION' : 'NEW CANDIDATE REGISTRATION')
+                                ? 'STUDENT REGISTRATION'
                                 : mode === 'forgot' ? 'ACCOUNT RECOVERY' : 'VERIFY OTP OVERRIDE'}
                     </h2>
                     <p className="text-muted" style={{ fontSize: '0.8rem', margin: 0 }}>
                         {mode === 'login' 
-                            ? (roleChoice === 'admin' ? 'Placement Officer & Administration Management Access' : 'Sign in to analyze resumes & track placement recruitment drives')
+                            ? (roleChoice === 'admin' ? 'Restricted Placement Cell Teacher & Authority Access' : 'Sign in as a student to analyze resumes & apply to drives')
                             : mode === 'register'
-                                ? (roleChoice === 'admin' ? 'Register dedicated Placement Officer account' : 'Register new candidate account to access ATS tools')
+                                ? 'Register a student account (Teacher/Authority accounts are provisioned by Placement Cell)'
                                 : 'Fill in your verification credentials below'}
                     </p>
                 </div>
 
-                {/* ROLE SELECTION TOGGLE (Available in Login and Register modes) */}
-                {(mode === 'login' || mode === 'register') && (
+                {/* ROLE SELECTION TOGGLE (Login mode only — students cannot self-register as authority) */}
+                {mode === 'login' && (
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '1.25rem', background: 'rgba(0,0,0,0.3)', padding: '0.35rem', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
                         <button
                             type="button"
@@ -157,7 +143,7 @@ const AuthModal = ({ isOpen, onClose, initialMode = 'login', initialRole = 'user
                                 transition: 'all 0.2s ease'
                             }}
                         >
-                            <GraduationCap size={16} /> Candidate / User
+                            <GraduationCap size={16} /> Student Login
                         </button>
                         <button
                             type="button"
@@ -178,16 +164,8 @@ const AuthModal = ({ isOpen, onClose, initialMode = 'login', initialRole = 'user
                                 transition: 'all 0.2s ease'
                             }}
                         >
-                            <ShieldCheck size={16} /> Admin Portal
+                            <ShieldCheck size={16} /> Teacher / Authority
                         </button>
-                    </div>
-                )}
-
-                {/* Admin Demo Credentials Hint Banner (in Login mode) */}
-                {mode === 'login' && roleChoice === 'admin' && (
-                    <div style={{ background: 'rgba(99, 102, 241, 0.1)', border: '1px solid rgba(99, 102, 241, 0.3)', padding: '0.65rem 0.85rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.78rem', color: '#c7d2fe' }}>
-                        <div style={{ fontWeight: 600, color: '#818cf8', marginBottom: '0.15rem' }}>🔑 Master Admin Demo Credentials:</div>
-                        <div>Email: <code>admin@placement.edu</code> | Pass: <code>admin123</code></div>
                     </div>
                 )}
 

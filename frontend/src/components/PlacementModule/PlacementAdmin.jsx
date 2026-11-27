@@ -5,7 +5,7 @@ import {
   ShieldCheck, ShieldAlert, Lock, Plus, Edit3, Trash2, CheckCircle, 
   XCircle, UserCheck, RefreshCw, ArrowLeft, LogOut, Search, Award, 
   Filter, Calendar, Building, DollarSign, AlertCircle, FileText, User,
-  Database, Users, Key, Briefcase
+  Database, Users, Key, Briefcase, Download, FileCheck, BarChart2
 } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import './PlacementModule.css';
@@ -14,7 +14,13 @@ const API_BASE = import.meta.env.VITE_DJANGO_API_BASE || '/api/p06';
 
 const PlacementAdmin = () => {
   const navigate = useNavigate();
-  const { user, token, logout, isAdmin } = useContext(AuthContext);
+  const { user, token, login, logout, isAdmin } = useContext(AuthContext);
+
+  // Dedicated Teacher / Placement Authority Login Form State
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
 
   // Effective Admin Token from global site session
   const effectiveToken = token || localStorage.getItem('token') || localStorage.getItem('placement_admin_token') || '';
@@ -62,6 +68,18 @@ const PlacementAdmin = () => {
   // Administrator Directory State (Dedicated MongoDB 'admins' collection)
   const [adminsList, setAdminsList] = useState([]);
   const [adminsLoading, setAdminsLoading] = useState(false);
+
+  // Applications Pipeline, Batch Analytics, Audit Logs & Candidate Register State (P06 Enhancements)
+  const [adminApplications, setAdminApplications] = useState([]);
+  const [applicationsLoading, setApplicationsLoading] = useState(false);
+  const [batchAnalytics, setBatchAnalytics] = useState(null);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [recruiterCandidates, setRecruiterCandidates] = useState([]);
+  const [recruiterLoading, setRecruiterLoading] = useState(false);
+  const [recFilterDrive, setRecFilterDrive] = useState('');
+  const [recFilterDept, setRecFilterDept] = useState('');
+  const [recFilterMinReadiness, setRecFilterMinReadiness] = useState('0');
+  const [recFilterEligibleOnly, setRecFilterEligibleOnly] = useState(false);
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [adminFormData, setAdminFormData] = useState({
     username: '',
@@ -154,15 +172,147 @@ const PlacementAdmin = () => {
         fetchAdminDrives();
       } else if (adminTab === 'students') {
         fetchAdminStudents();
+      } else if (adminTab === 'candidates') {
+        fetchAdminDrives();
+        fetchCandidateRegister();
+      } else if (adminTab === 'applications') {
+        fetchAdminApplications();
       } else if (adminTab === 'admins') {
         fetchAdminsList();
       } else if (adminTab === 'analytics') {
         fetchAdminsList();
         fetchAdminDrives();
         fetchAdminStudents();
+        fetchBatchAnalyticsAndLogs();
       }
     }
   }, [isUserAdmin, adminTab, selectedDriveFilter, effectiveToken]);
+
+  const handleAuthorityLogin = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthLoading(true);
+    try {
+      const res = await axios.post('/api/auth/login', {
+        email: authEmail,
+        password: authPassword,
+        loginAsRole: 'admin'
+      });
+      login(res.data.token, res.data.email, res.data.role, res.data.username, res.data.id);
+      setAuthEmail('');
+      setAuthPassword('');
+    } catch (err) {
+      setAuthError(err.response?.data?.error || 'Invalid Teacher / Placement Authority credentials.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const fetchCandidateRegister = async (overrides = {}) => {
+    if (!effectiveToken || !isUserAdmin) return;
+    setRecruiterLoading(true);
+    try {
+      const params = new URLSearchParams();
+      const dId = overrides.driveId !== undefined ? overrides.driveId : recFilterDrive;
+      const dept = overrides.dept !== undefined ? overrides.dept : recFilterDept;
+      const minR = overrides.minReadiness !== undefined ? overrides.minReadiness : recFilterMinReadiness;
+      const eligOnly = overrides.eligibleOnly !== undefined ? overrides.eligibleOnly : recFilterEligibleOnly;
+
+      if (dId) params.set('drive_id', dId);
+      if (dept) params.set('department', dept);
+      if (Number(minR) > 0) params.set('min_readiness', minR);
+      if (eligOnly) params.set('eligible_only', 'true');
+
+      const qs = params.toString();
+      const res = await axios.get(`${API_BASE}/recruiter/students${qs ? `?${qs}` : ''}`, {
+        headers: {
+          Authorization: `Bearer ${effectiveToken}`,
+          'X-Recruiter-ID': user?.id || 'authority_admin',
+          'X-Recruiter-Email': user?.email || 'authority@placement.edu'
+        }
+      });
+      setRecruiterCandidates(res.data.candidates || []);
+    } catch (err) {
+      console.error('Failed to fetch candidate register:', err);
+    } finally {
+      setRecruiterLoading(false);
+    }
+  };
+
+  const handleExportRegisterCSV = () => {
+    const header = ['Student ID', 'Name', 'Department', 'CGPA', 'Max Readiness (%)', 'Eligible', 'Top Skills'];
+    const rows = recruiterCandidates.map((c) => [
+      c.student.student_id,
+      `"${c.student.student_name}"`,
+      `"${c.student.department}"`,
+      c.student.cgpa,
+      c.max_readiness ?? 0,
+      c.any_eligible ? 'YES' : 'NO',
+      `"${Object.keys(c.student.skills || {}).join('; ')}"`
+    ]);
+    const csvContent = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'candidate_readiness_register.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const fetchAdminApplications = async () => {
+    if (!effectiveToken || !isUserAdmin) return;
+    setApplicationsLoading(true);
+    try {
+      const res = await axios.get(`${API_BASE}/admin/applications`, getAuthHeaders());
+      setAdminApplications(res.data.applications || []);
+    } catch (err) {
+      console.error('Failed to fetch applications:', err);
+    } finally {
+      setApplicationsLoading(false);
+    }
+  };
+
+  const handleUpdateApplicationStatus = async (appId, newStatus) => {
+    try {
+      await axios.patch(`${API_BASE}/admin/applications/${appId}`, { status: newStatus }, getAuthHeaders());
+      showToast(`Application #${appId} moved to ${newStatus}`);
+      fetchAdminApplications();
+    } catch (err) {
+      showToast('Failed to update application status.');
+    }
+  };
+
+  const fetchBatchAnalyticsAndLogs = async () => {
+    try {
+      const [batchRes, logsRes] = await Promise.all([
+        axios.get(`${API_BASE}/analytics/batch`),
+        axios.get(`${API_BASE}/admin/audit-logs`, getAuthHeaders())
+      ]);
+      setBatchAnalytics(batchRes.data);
+      setAuditLogs(logsRes.data.logs || []);
+    } catch (err) {
+      console.error('Failed to load batch analytics / audit logs:', err);
+    }
+  };
+
+  const handleExportDriveCSV = async (driveId, companyName) => {
+    try {
+      const res = await axios.get(`${API_BASE}/admin/drives/${driveId}/export`, {
+        ...getAuthHeaders(),
+        responseType: 'blob'
+      });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${companyName.toLowerCase()}_candidates.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Exported candidates CSV for ${companyName}`);
+    } catch (err) {
+      showToast('Failed to export drive candidates CSV.');
+    }
+  };
 
   // Approve / Reject Drive
   const handleToggleDriveStatus = async (driveId, newStatus) => {
@@ -301,38 +451,76 @@ const PlacementAdmin = () => {
   });
 
   // ==========================================
-  // VIEW: IF USER IS NOT LOGGED IN AS ADMIN
+  // VIEW: IF USER IS NOT LOGGED IN AS AUTHORITY
   // ==========================================
   if (!user) {
     return (
-      <div style={{ maxWidth: '520px', margin: '4rem auto', padding: '1rem' }} className="animate-fade-in">
-        <div className="card text-center" style={{ padding: '3rem 2rem', borderRadius: '16px', border: '1px solid var(--border-color)', background: 'var(--card-bg)' }}>
-          <div style={{ width: '64px', height: '64px', borderRadius: '16px', background: 'rgba(99, 102, 241, 0.12)', border: '1px solid rgba(99, 102, 241, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
-            <Lock size={32} color="#818cf8" />
-          </div>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginBottom: '0.6rem' }}>
-            Admin Access Required
-          </h2>
-          <p className="text-muted" style={{ fontSize: '0.9rem', lineHeight: 1.6, marginBottom: '1.5rem' }}>
-            Please sign in to the website using your administrator credentials via the <strong>LOGIN</strong> button in the top navigation bar.
-          </p>
-
-          <div style={{ background: 'rgba(99, 102, 241, 0.08)', border: '1px solid rgba(99, 102, 241, 0.25)', padding: '0.85rem', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.82rem', color: '#c7d2fe', textAlign: 'left' }}>
-            <div style={{ fontWeight: 600, color: '#818cf8', marginBottom: '0.2rem' }}>🔑 Admin Login Credentials:</div>
-            <div>Email: <code>admin@placement.edu</code></div>
-            <div>Password: <code>admin123</code></div>
-            <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-              Enter these in the top-right <strong>LOGIN</strong> modal on any page.
+      <div style={{ maxWidth: '480px', margin: '3.5rem auto', padding: '1rem' }} className="animate-fade-in">
+        <div className="card" style={{ padding: '2.5rem 2rem', borderRadius: '16px', border: '1px solid var(--border-color)', background: 'var(--card-bg)' }}>
+          <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
+            <div style={{ width: '60px', height: '60px', borderRadius: '16px', background: 'rgba(99, 102, 241, 0.12)', border: '1px solid rgba(99, 102, 241, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem' }}>
+              <Lock size={28} color="#818cf8" />
             </div>
+            <h2 style={{ fontSize: '1.5rem', fontWeight: 800, marginBottom: '0.4rem' }}>
+              Teacher / Placement Authority Login
+            </h2>
+            <p className="text-muted" style={{ fontSize: '0.86rem', lineHeight: 1.5, margin: 0 }}>
+              Restricted portal for Placement Cell teachers and authorities to manage company drives, candidate registers, and eligibility approvals.
+            </p>
           </div>
 
-          <button 
-            onClick={() => navigate('/')} 
-            className="btn btn-primary"
-            style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', fontWeight: 700 }}
-          >
-            Go to Home & Open Login
-          </button>
+          {authError && (
+            <div style={{ background: 'rgba(244, 63, 94, 0.12)', border: '1px solid rgba(244, 63, 94, 0.3)', color: '#f43f5e', padding: '0.65rem 0.85rem', borderRadius: '8px', fontSize: '0.82rem', marginBottom: '1rem' }}>
+              {authError}
+            </div>
+          )}
+
+          <form onSubmit={handleAuthorityLogin} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.3rem', fontWeight: 600 }}>
+                Authority Email or Username
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="Enter authority email"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                style={{ width: '100%', padding: '0.7rem 0.9rem', borderRadius: '8px', background: 'var(--bg-color, rgba(148,163,184,0.1))', border: '1px solid var(--border-color)', color: 'var(--text-color)', outline: 'none' }}
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.3rem', fontWeight: 600 }}>
+                Password
+              </label>
+              <input
+                type="password"
+                required
+                placeholder="Enter authority password"
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                style={{ width: '100%', padding: '0.7rem 0.9rem', borderRadius: '8px', background: 'var(--bg-color, rgba(148,163,184,0.1))', border: '1px solid var(--border-color)', color: 'var(--text-color)', outline: 'none' }}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={authLoading}
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', fontWeight: 700, marginTop: '0.25rem' }}
+            >
+              {authLoading ? 'Signing in...' : 'Sign In as Placement Authority'}
+            </button>
+          </form>
+
+          <div style={{ borderTop: '1px solid var(--border-color)', marginTop: '1.5rem', paddingTop: '1rem', textAlign: 'center', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            Are you a student?{' '}
+            <button
+              onClick={() => navigate('/placement')}
+              style={{ background: 'none', border: 'none', color: '#10b981', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+            >
+              Go to Student Placement Portal
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -346,33 +534,30 @@ const PlacementAdmin = () => {
           <div style={{ width: '64px', height: '64px', borderRadius: '16px', background: 'rgba(244, 63, 94, 0.12)', border: '1px solid rgba(244, 63, 94, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
             <ShieldAlert size={32} color="#f43f5e" />
           </div>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 800, color: '#f43f5e', marginBottom: '0.6rem' }}>
-            Candidate Account Restricted
+          <h2 style={{ fontSize: '1.55rem', fontWeight: 800, color: '#f43f5e', marginBottom: '0.6rem' }}>
+            Student Account Restricted
           </h2>
-          <p className="text-muted" style={{ fontSize: '0.9rem', lineHeight: 1.6, marginBottom: '1.25rem' }}>
-            You are currently signed in as candidate: <strong style={{ color: 'var(--text-color)' }}>{user.email}</strong>.
+          <p className="text-muted" style={{ fontSize: '0.9rem', lineHeight: 1.6, marginBottom: '1rem' }}>
+            You are currently signed in as a student: <strong style={{ color: 'var(--text-color)' }}>{user.email}</strong>.
           </p>
           <p className="text-muted" style={{ fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1.75rem' }}>
-            Recruitment drive approvals, edits, and student eligibility overrides are strictly reserved for Placement Officers. Please log out and sign in with an Administrator account.
+            Company drive management, candidate registers, and eligibility overrides are strictly reserved for <strong>Placement Cell Teachers &amp; Authorities</strong>. Students can manage their own profile and applications in the Student Placement Portal.
           </p>
 
-          <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
+          <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
             <button 
               onClick={() => navigate('/placement')} 
               className="btn btn-outline"
               style={{ padding: '0.7rem 1.25rem', borderRadius: '8px' }}
             >
-              <ArrowLeft size={16} /> Return to Placement
+              <ArrowLeft size={16} /> Student Placement Portal
             </button>
             <button 
-              onClick={() => {
-                logout();
-                navigate('/');
-              }} 
+              onClick={logout}
               className="btn"
               style={{ background: 'rgba(244, 63, 94, 0.2)', border: '1px solid rgba(244, 63, 94, 0.4)', color: '#f43f5e', padding: '0.7rem 1.25rem', borderRadius: '8px', fontWeight: 700 }}
             >
-              <LogOut size={16} /> Logout Candidate
+              <LogOut size={16} /> Logout Student
             </button>
           </div>
         </div>
@@ -399,14 +584,14 @@ const PlacementAdmin = () => {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
             <span style={{ background: '#4338ca', color: '#e0e7ff', fontSize: '0.7rem', fontWeight: 700, padding: '0.2rem 0.5rem', borderRadius: '4px', letterSpacing: '0.5px' }}>
-              SITE SUPER ADMIN
+              TEACHER / PLACEMENT AUTHORITY
             </span>
             <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-              Logged in via main site as: <strong style={{ color: '#818cf8' }}>{user.email}</strong>
+              Signed in as: <strong style={{ color: '#818cf8' }}>{user.email}</strong>
             </span>
           </div>
           <h1 style={{ fontSize: '1.8rem', fontWeight: 800, margin: '0.3rem 0 0 0', color: 'var(--text-color)' }}>
-            Placement Drive & Student Oversight
+            Placement Authority &amp; Company Management Console
           </h1>
         </div>
 
@@ -419,11 +604,14 @@ const PlacementAdmin = () => {
             <ArrowLeft size={16} /> Student View
           </button>
           <button 
-            onClick={logout} 
+            onClick={() => {
+              logout();
+              navigate('/');
+            }} 
             className="btn"
             style={{ background: 'rgba(244, 63, 94, 0.15)', border: '1px solid rgba(244, 63, 94, 0.3)', color: '#f43f5e', padding: '0.5rem 1rem', borderRadius: '8px', fontSize: '0.85rem' }}
           >
-            <LogOut size={16} /> Logout Admin
+            <LogOut size={16} /> Logout Authority
           </button>
         </div>
       </div>
@@ -470,6 +658,18 @@ const PlacementAdmin = () => {
             onClick={() => setAdminTab('students')}
           >
             <UserCheck size={16} /> Student Eligibility Oversight
+          </button>
+          <button 
+            className={`tab-btn ${adminTab === 'candidates' ? 'active' : ''}`}
+            onClick={() => setAdminTab('candidates')}
+          >
+            <Users size={16} /> Candidate Register
+          </button>
+          <button 
+            className={`tab-btn ${adminTab === 'applications' ? 'active' : ''}`}
+            onClick={() => setAdminTab('applications')}
+          >
+            <FileCheck size={16} /> Applications Pipeline
           </button>
           <button 
             className={`tab-btn ${adminTab === 'admins' ? 'active' : ''}`}
@@ -642,6 +842,15 @@ const PlacementAdmin = () => {
                         style={{ padding: '0.45rem 0.75rem', borderRadius: '6px', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
                       >
                         <Edit3 size={14} /> Edit
+                      </button>
+
+                      <button 
+                        onClick={() => handleExportDriveCSV(drive.id, drive.company_name)}
+                        className="btn btn-outline"
+                        style={{ padding: '0.45rem 0.65rem', borderRadius: '6px', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
+                        title="Export Candidates CSV"
+                      >
+                        <Download size={14} /> CSV
                       </button>
 
                       <button 
@@ -896,9 +1105,218 @@ const PlacementAdmin = () => {
         </div>
       )}
 
+      {/* TAB 2A: CANDIDATE READINESS REGISTER (Authority / Company View) */}
+      {adminTab === 'candidates' && (
+        <div className="animate-fade-in">
+          <div style={{ background: 'rgba(99, 102, 241, 0.1)', border: '1px solid rgba(99, 102, 241, 0.3)', padding: '1rem 1.5rem', borderRadius: '10px', marginBottom: '1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '1.1rem', color: '#818cf8', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Users size={20} /> Candidate Readiness Register (Authority &amp; Recruiter View)
+              </h3>
+              <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                Filter all candidates by drive, readiness threshold, or department. Access is restricted to Placement Authorities and logged.
+              </p>
+            </div>
+            <button onClick={handleExportRegisterCSV} className="btn btn-outline" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', padding: '0.45rem 0.9rem', borderRadius: '8px' }}>
+              <Download size={15} /> Export Filtered CSV
+            </button>
+          </div>
+
+          <div className="profile-card" style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1.25rem' }}>
+            <select
+              value={recFilterDrive}
+              onChange={(e) => { setRecFilterDrive(e.target.value); fetchCandidateRegister({ driveId: e.target.value }); }}
+              style={{ padding: '0.5rem 0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
+            >
+              <option value="">All Company Drives</option>
+              {drives.map((d) => <option key={d.id} value={d.id}>{d.company_name} — {d.role_title}</option>)}
+            </select>
+            <input
+              type="text"
+              placeholder="Filter department..."
+              value={recFilterDept}
+              onChange={(e) => setRecFilterDept(e.target.value)}
+              style={{ padding: '0.5rem 0.75rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
+            />
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              Min Readiness (%):
+              <input
+                type="number" min="0" max="100"
+                value={recFilterMinReadiness}
+                onChange={(e) => setRecFilterMinReadiness(e.target.value)}
+                style={{ width: '70px', padding: '0.45rem', borderRadius: '6px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
+              />
+            </label>
+            <label style={{ fontSize: '0.82rem', color: 'var(--text-color)', display: 'flex', alignItems: 'center', gap: '0.35rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={recFilterEligibleOnly}
+                onChange={(e) => { setRecFilterEligibleOnly(e.target.checked); fetchCandidateRegister({ eligibleOnly: e.target.checked }); }}
+              />
+              Eligible Only
+            </label>
+            <button onClick={() => fetchCandidateRegister()} className="btn btn-primary" style={{ padding: '0.45rem 0.9rem', borderRadius: '8px', fontSize: '0.82rem' }}>
+              Apply Filters
+            </button>
+          </div>
+
+          {recruiterLoading ? (
+            <div style={{ textAlign: 'center', padding: '2rem' }}>Loading candidate analytics...</div>
+          ) : (
+            <div className="card" style={{ borderRadius: '10px', border: '1px solid var(--border-color)', overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
+                <thead>
+                  <tr style={{ background: 'rgba(0,0,0,0.2)', color: 'var(--text-muted)', borderBottom: '1px solid var(--border-color)' }}>
+                    <th style={{ padding: '0.75rem 1rem' }}>Student ID</th>
+                    <th style={{ padding: '0.75rem 1rem' }}>Student Name</th>
+                    <th style={{ padding: '0.75rem 1rem' }}>Dept</th>
+                    <th style={{ padding: '0.75rem 1rem' }}>CGPA</th>
+                    <th style={{ padding: '0.75rem 1rem' }}>Top Skills</th>
+                    <th style={{ padding: '0.75rem 1rem' }}>Max Readiness</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recruiterCandidates.map((c) => (
+                    <tr key={c.student.student_id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                      <td style={{ padding: '0.75rem 1rem' }}><code>{c.student.student_id}</code></td>
+                      <td style={{ padding: '0.75rem 1rem', fontWeight: 600 }}>{c.student.student_name}</td>
+                      <td style={{ padding: '0.75rem 1rem', color: 'var(--text-muted)' }}>{c.student.department}</td>
+                      <td style={{ padding: '0.75rem 1rem', color: '#10b981', fontWeight: 700 }}>{c.student.cgpa}</td>
+                      <td style={{ padding: '0.75rem 1rem' }}>{Object.keys(c.student.skills || {}).slice(0, 4).join(', ')}</td>
+                      <td style={{ padding: '0.75rem 1rem', color: '#818cf8', fontWeight: 700 }}>
+                        {c.max_readiness ?? 0}% ({c.readiness_records.length} Drives)
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2B: APPLICATIONS PIPELINE */}
+      {adminTab === 'applications' && (
+        <div className="animate-fade-in">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <FileCheck size={20} color="#818cf8" /> Student Applications & Hiring Round Pipeline
+              </h2>
+              <p className="text-muted" style={{ margin: '0.2rem 0 0 0', fontSize: '0.84rem' }}>
+                Advance candidates across recruitment stages (Applied → Shortlisted → Online Test → Interview → Selected).
+              </p>
+            </div>
+            <button onClick={fetchAdminApplications} className="btn btn-outline" style={{ fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+              <RefreshCw size={14} /> Refresh
+            </button>
+          </div>
+
+          {applicationsLoading ? (
+            <div style={{ textAlign: 'center', padding: '2.5rem' }}>Loading student applications...</div>
+          ) : adminApplications.length === 0 ? (
+            <div className="card text-center" style={{ padding: '2.5rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+              <p className="text-muted" style={{ margin: 0 }}>No student applications submitted yet. Students can apply from the Placement Hub.</p>
+            </div>
+          ) : (
+            <div className="card" style={{ borderRadius: '12px', border: '1px solid var(--border-color)', overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
+                <thead>
+                  <tr style={{ background: 'rgba(0,0,0,0.2)', color: 'var(--text-muted)', borderBottom: '1px solid var(--border-color)' }}>
+                    <th style={{ padding: '0.8rem 1rem' }}>Student</th>
+                    <th style={{ padding: '0.8rem 1rem' }}>Dept / CGPA</th>
+                    <th style={{ padding: '0.8rem 1rem' }}>Company & Role</th>
+                    <th style={{ padding: '0.8rem 1rem' }}>Applied</th>
+                    <th style={{ padding: '0.8rem 1rem' }}>Round Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {adminApplications.map((app) => (
+                    <tr key={app.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                      <td style={{ padding: '0.8rem 1rem' }}>
+                        <div style={{ fontWeight: 700 }}>{app.student_name}</div>
+                        <code style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{app.student_id}</code>
+                      </td>
+                      <td style={{ padding: '0.8rem 1rem' }}>
+                        {app.department} <strong style={{ color: '#10b981' }}>({app.cgpa})</strong>
+                      </td>
+                      <td style={{ padding: '0.8rem 1rem' }}>
+                        <div style={{ fontWeight: 600 }}>{app.drive_details?.company_name || `Drive #${app.drive_id}`}</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{app.drive_details?.role_title}</div>
+                      </td>
+                      <td style={{ padding: '0.8rem 1rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                        {new Date(app.applied_at).toLocaleDateString()}
+                      </td>
+                      <td style={{ padding: '0.8rem 1rem' }}>
+                        <select
+                          value={app.status}
+                          onChange={(e) => handleUpdateApplicationStatus(app.id, e.target.value)}
+                          style={{ padding: '0.4rem 0.6rem', borderRadius: '6px', background: 'rgba(0,0,0,0.25)', border: '1px solid var(--border-color)', color: '#fff', fontWeight: 600 }}
+                        >
+                          <option value="APPLIED">APPLIED</option>
+                          <option value="SHORTLISTED">SHORTLISTED</option>
+                          <option value="ONLINE_TEST">ONLINE_TEST</option>
+                          <option value="INTERVIEW">INTERVIEW</option>
+                          <option value="SELECTED">SELECTED</option>
+                          <option value="REJECTED">REJECTED</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* TAB 4: DATABASE & SYSTEM ANALYTICS */}
       {adminTab === 'analytics' && (
         <div className="animate-fade-in">
+          {/* Batch Placement & Skill-Gap Analytics (P06) */}
+          {batchAnalytics && (
+            <div style={{ marginBottom: '2rem' }}>
+              <h2 style={{ fontSize: '1.3rem', fontWeight: 800, marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <BarChart2 size={20} color="#10b981" /> Campus Batch Placement & Skill-Gap Analytics
+              </h2>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
+                <div className="card" style={{ padding: '1.25rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700 }}>BATCH ELIGIBILITY RATE</div>
+                  <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#10b981' }}>{batchAnalytics.overall_eligibility_rate_pct}%</div>
+                </div>
+                <div className="card" style={{ padding: '1.25rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700 }}>AVG READINESS SCORE</div>
+                  <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#818cf8' }}>{batchAnalytics.avg_readiness_score}%</div>
+                </div>
+                <div className="card" style={{ padding: '1.25rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700 }}>AVG OFFER PACKAGE</div>
+                  <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#38bdf8' }}>{batchAnalytics.avg_package_lpa} LPA</div>
+                </div>
+                <div className="card" style={{ padding: '1.25rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 700 }}>APPLICATIONS / SELECTED</div>
+                  <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#f59e0b' }}>
+                    {batchAnalytics.total_applications} / {batchAnalytics.selected_count}
+                  </div>
+                </div>
+              </div>
+
+              {batchAnalytics.top_skill_gaps?.length > 0 && (
+                <div className="card" style={{ padding: '1.25rem', borderRadius: '12px', border: '1px solid var(--border-color)', marginBottom: '1.25rem' }}>
+                  <div style={{ fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.75rem', color: '#f8fafc' }}>
+                    Top Mandatory Skill Gaps Across Batch (Workshop Priorities)
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {batchAnalytics.top_skill_gaps.map((g) => (
+                      <span key={g.skill} className="skill-tag missing" style={{ fontSize: '0.8rem', padding: '0.35rem 0.7rem' }}>
+                        {g.skill} — {g.missing_count} student-drive gap(s)
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Database Collections Architecture */}
           <div style={{ marginBottom: '2rem' }}>
             <h2 style={{ fontSize: '1.3rem', fontWeight: 800, marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -968,6 +1386,39 @@ const PlacementAdmin = () => {
                 <div style={{ color: 'var(--text-muted)' }}>Cryptographically signed JSON Web Tokens (JWT) with seamless auto-renewal and timeout protection.</div>
               </div>
             </div>
+          </div>
+
+          {/* Recruiter Access Audit Log */}
+          <div className="card" style={{ padding: '1.75rem', borderRadius: '14px', border: '1px solid var(--border-color)', marginTop: '1.5rem' }}>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <FileText size={18} color="#38bdf8" /> Recent Recruiter Access Audit Logs ({auditLogs.length})
+            </h3>
+            {auditLogs.length === 0 ? (
+              <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>No recruiter queries logged yet in this session.</p>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.8rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                      <th style={{ padding: '0.5rem' }}>Recruiter Email</th>
+                      <th style={{ padding: '0.5rem' }}>Action</th>
+                      <th style={{ padding: '0.5rem' }}>Drive</th>
+                      <th style={{ padding: '0.5rem' }}>Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLogs.slice(0, 15).map((log, i) => (
+                      <tr key={log.id || i} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                        <td style={{ padding: '0.5rem' }}>{log.recruiter_email}</td>
+                        <td style={{ padding: '0.5rem' }}><code>{log.action}</code></td>
+                        <td style={{ padding: '0.5rem' }}>{log.drive_company || 'ALL'}</td>
+                        <td style={{ padding: '0.5rem', color: 'var(--text-muted)' }}>{new Date(log.timestamp).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { FileSearch, Clock, Home, BookOpen, User, LogOut, Sliders, Palette, ChevronDown, Briefcase, Lock, ShieldCheck } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { AuthContext } from '../context/AuthContext';
@@ -7,8 +7,19 @@ import AuthModal from './auth/AuthModal';
 
 const Navbar = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const { user, logout } = useContext(AuthContext);
+
+  const handleLogout = () => {
+    logout();
+    if (
+      location.pathname.startsWith('/admin') ||
+      location.pathname.startsWith('/placement')
+    ) {
+      navigate('/');
+    }
+  };
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState('login');
   const [authRole, setAuthRole] = useState('user');
@@ -65,21 +76,18 @@ const Navbar = () => {
               <Briefcase size={16} /> PLACEMENT
             </span>
           </Link>
-          <Link 
-            to={user?.role === 'admin' ? '/admin' : '#'} 
-            onClick={(e) => {
-              if (user?.role !== 'admin') {
-                e.preventDefault();
-                openAuth('login', 'admin');
-              }
-            }}
-            className={`nav-link ${location.pathname.startsWith('/placement/admin') || location.pathname === '/admin' ? 'active' : ''}`} 
-            title="Placement Officer Admin Console"
-          >
-            <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#818cf8', fontWeight: 700, padding: '0.2rem 0.5rem', background: 'rgba(99, 102, 241, 0.1)', borderRadius: '6px', border: '1px solid rgba(99, 102, 241, 0.25)' }}>
-              <ShieldCheck size={15} color="#818cf8" /> ADMIN PORTAL
-            </span>
-          </Link>
+          {/* Only show Authority Portal link to logged-in Teachers/Authorities OR when logged out (never to logged-in Students) */}
+          {(!user || user.role === 'admin') && (
+            <Link 
+              to="/placement/admin"
+              className={`nav-link ${location.pathname.startsWith('/placement/admin') || location.pathname === '/admin' ? 'active' : ''}`} 
+              title="Placement Cell Teacher / Authority Portal"
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#818cf8', fontWeight: 700, padding: '0.2rem 0.5rem', background: 'rgba(99, 102, 241, 0.1)', borderRadius: '6px', border: '1px solid rgba(99, 102, 241, 0.25)' }}>
+                <ShieldCheck size={15} color="#818cf8" /> {user?.role === 'admin' ? 'AUTHORITY PORTAL' : 'TEACHER / AUTHORITY'}
+              </span>
+            </Link>
+          )}
           <Link to="/history" className={`nav-link ${location.pathname === '/history' ? 'active' : ''}`}>
             <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
               <Clock size={16} /> ARCHIVE
@@ -218,7 +226,7 @@ const Navbar = () => {
                   </>
                 )}
               </div>
-              <button onClick={logout} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.3rem 0.6rem', border: '1px solid rgba(244, 63, 94, 0.2)', borderRadius: 'var(--radius-md)', background: 'var(--danger-light)', color: 'var(--danger)', cursor: 'pointer', outline: 'none', fontSize: '0.75rem', fontWeight: 600 }}>
+              <button onClick={handleLogout} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.3rem 0.6rem', border: '1px solid rgba(244, 63, 94, 0.2)', borderRadius: 'var(--radius-md)', background: 'var(--danger-light)', color: 'var(--danger)', cursor: 'pointer', outline: 'none', fontSize: '0.75rem', fontWeight: 600 }}>
                 <LogOut size={14} /> <span className="hide-on-mobile">LOGOUT</span>
               </button>
             </div>
