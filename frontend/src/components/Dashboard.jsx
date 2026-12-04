@@ -1,54 +1,82 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Download, AlertCircle, CheckCircle, Lightbulb, ArrowLeft, Target, Award, Sliders } from 'lucide-react';
-import html2pdf from 'html2pdf.js';
-import SkillMatchBars from './animations/SkillMatchBars';
+import {
+  ArrowLeft, Award, CheckCircle2, Download, FileSearch, Lightbulb, ListChecks, Sliders,
+  Target, TriangleAlert,
+} from 'lucide-react';
+import { Button } from './ui/button';
+import { Badge } from './ui/badge';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
+import { Progress, ScoreRing, Spinner } from './ui/feedback';
+import { EmptyState, PageHeader } from './ui/page';
+import { formatDate, scoreTone } from '@/lib/utils';
+
+const VERDICT = {
+  success: { label: 'Strong match', text: "Great match — you're a strong candidate for this role." },
+  warning: { label: 'Moderate match', text: 'Good foundation, but a few missing skills are worth addressing.' },
+  destructive: { label: 'Low match', text: 'Significant gaps for this role. Focus on the missing skills below.' },
+};
 
 const Dashboard = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const dashboardRef = useRef(null);
-  
+  const [exporting, setExporting] = useState(false);
+
   const result = location.state?.result || JSON.parse(localStorage.getItem('latest_analysis') || 'null');
 
   if (!result) {
     return (
-      <div className="text-center mt-8">
-        <h2>No analysis data found.</h2>
-        <button className="btn btn-primary mt-4" onClick={() => navigate('/')}>
-          Go back to Upload
-        </button>
-      </div>
+      <EmptyState
+        icon={FileSearch}
+        title="No analysis yet"
+        description="Upload a resume and a job description to generate your first match report."
+        action={<Button onClick={() => navigate('/')}>Start an analysis</Button>}
+        className="mt-6"
+      />
     );
   }
 
   const { score, missing_skills, feedback, skills_breakdown } = result;
+  const tone = scoreTone(score);
+  const verdict = VERDICT[tone];
 
-  // Handle PDF Export
-  const downloadPDF = () => {
+  const downloadPDF = async () => {
     const element = dashboardRef.current;
     if (!element) return;
-
-    // We can hide the 'download' button temporarily in CSS with .html2pdf__container or just configure options
+    setExporting(true);
     const opt = {
       margin: 10,
       filename: 'resume-analysis-report.pdf',
       image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true },
+      html2canvas: {
+        scale: 2,
+        useCORS: true,
+        // Always export a light, printable report and reveal the PDF-only header.
+        onclone: (doc) => {
+          doc.documentElement.classList.remove('dark');
+          doc.querySelectorAll('[data-pdf-only]').forEach((n) => n.classList.replace('hidden', 'flex'));
+          // SVGs are rasterized with styles copied from the on-screen theme, so
+          // re-resolve their colors from the (light) clone's design tokens.
+          const rootStyle = doc.defaultView.getComputedStyle(doc.documentElement);
+          doc.querySelectorAll('[data-color-token]').forEach((node) => {
+            const color = rootStyle.getPropertyValue(`--${node.dataset.colorToken}`).trim();
+            if (color) {
+              node.setAttribute('stroke', color);
+              node.style.stroke = color;
+            }
+          });
+        },
+      },
       jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
     };
-
-    html2pdf().set(opt).from(element).save();
+    try {
+      const { default: html2pdf } = await import('html2pdf.js');
+      await html2pdf().set(opt).from(element).save();
+    } finally {
+      setExporting(false);
+    }
   };
-
-  // Circular progress math
-  const radius = 60;
-  const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (score / 100) * circumference;
-  
-  let scoreColor = 'var(--danger)'; // default danger
-  if (score >= 75) scoreColor = 'var(--success)'; // success
-  else if (score >= 50) scoreColor = 'var(--warning)'; // warning
 
   const displaySkills = skills_breakdown && skills_breakdown.length > 0
     ? skills_breakdown
@@ -60,127 +88,141 @@ const Dashboard = () => {
       ];
 
   return (
-    <div className="dashboard-container animate-fade-in" style={{ paddingBottom: '3rem' }}>
-      <div className="dashboard-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-        <button className="btn btn-outline" onClick={() => navigate('/')}>
-          <ArrowLeft size={18} /> New Analysis
-        </button>
-        <div style={{ display: 'flex', gap: '1rem' }}>
-          <button className="btn btn-outline" onClick={() => navigate('/optimizer', { state: { result } })}>
-            <Sliders size={18} /> Optimize CV
-          </button>
-          <button className="btn btn-primary" onClick={downloadPDF}>
-            <Download size={18} /> Export as PDF
-          </button>
-        </div>
-      </div>
+    <div className="animate-fade-up">
+      <PageHeader
+        eyebrow={
+          <Button variant="link" className="text-muted-foreground hover:text-foreground" onClick={() => navigate('/')}>
+            <ArrowLeft className="size-3.5" /> New analysis
+          </Button>
+        }
+        title="Match report"
+        description={`Generated ${formatDate(new Date(), { dateStyle: 'long' })}`}
+        actions={
+          <>
+            <Button variant="outline" onClick={() => navigate('/optimizer', { state: { result } })}>
+              <Sliders /> Optimize resume
+            </Button>
+            <Button onClick={downloadPDF} disabled={exporting}>
+              {exporting ? <Spinner /> : <Download />} Export PDF
+            </Button>
+          </>
+        }
+      />
 
-      <div ref={dashboardRef} className="dashboard-content" style={{ display: 'flex', flexDirection: 'column', gap: '2rem', background: 'var(--bg-color)', padding: '1rem' }}>
-        <div style={{ textAlign: 'center', marginBottom: '1rem' }}>
-          <h1 className="hero-title" style={{ fontSize: '2.5rem' }}>Analysis Report</h1>
-          <p className="text-muted">Generated on {new Date().toLocaleDateString()}</p>
+      <div ref={dashboardRef} className="grid gap-4 bg-background sm:gap-6">
+        <div data-pdf-only className="hidden items-center justify-between border-b pb-4">
+          <div>
+            <div className="text-xl font-semibold tracking-tight">Resume match report</div>
+            <div className="text-sm text-muted-foreground">Generated {formatDate(new Date(), { dateStyle: 'long' })}</div>
+          </div>
+          <div className="text-sm font-semibold text-brand">Resume AI</div>
         </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '2rem' }}>
-          
-          <div className="card text-center" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-            <h2 className="card-title" style={{ justifyContent: 'center', borderBottom: 'none' }}>
-              <Target className="text-primary" /> Overall Match Score
-            </h2>
-            <div className="score-circle-wrapper" style={{ position: 'relative', width: '160px', height: '160px', margin: '1rem auto' }}>
-              <svg width="160" height="160" viewBox="0 0 160 160">
-                <circle
-                  cx="80" cy="80" r={radius}
-                  fill="transparent"
-                  stroke="var(--border-color)"
-                  strokeWidth="12"
-                />
-                <circle
-                  cx="80" cy="80" r={radius}
-                  fill="transparent"
-                  stroke={scoreColor}
-                  strokeWidth="12"
-                  strokeLinecap="round"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={strokeDashoffset}
-                  style={{ transition: 'stroke-dashoffset 1.5s ease-out', transform: 'rotate(-90deg)', transformOrigin: '50% 50%' }}
-                />
-              </svg>
-              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column' }}>
-                <span style={{ fontSize: '2.5rem', fontWeight: 800, color: scoreColor }}>{score}%</span>
+        <div className="grid gap-4 sm:gap-6 lg:grid-cols-5">
+          {/* Score */}
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle><Target /> Overall match</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col items-center gap-5 pt-2 text-center">
+              <ScoreRing value={score} tone={tone} size={168} stroke={12}>
+                <span className="text-4xl font-semibold tracking-tight tabular-nums">{score}</span>
+                <span className="text-xs text-muted-foreground">out of 100</span>
+              </ScoreRing>
+              <div className="space-y-2">
+                <Badge variant={tone} size="lg">{verdict.label}</Badge>
+                <p className="mx-auto max-w-xs text-sm leading-relaxed text-muted-foreground">{verdict.text}</p>
               </div>
-            </div>
-            <p className="text-muted" style={{ maxWidth: '400px', margin: '0 auto' }}>
-              {score >= 75 ? "Great match! You're a strong candidate for this role." : 
-               score >= 50 ? "Good match, but there are some missing skills to address." : 
-               "Low match. You may need significant upskilling for this role."}
-            </p>
-          </div>
+            </CardContent>
+          </Card>
 
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-            <h2 className="card-title" style={{ borderBottom: 'none', marginBottom: '1rem' }}>
-              <Award className="text-primary" /> Skill Match Breakdown
-            </h2>
-            <p className="text-muted" style={{ fontSize: '0.85rem', marginBottom: '1.5rem' }}>
-              Semantic evaluation matrix of key required competencies found in your CV.
-            </p>
-            <SkillMatchBars skills={displaySkills} />
-          </div>
-
+          {/* Breakdown */}
+          <Card className="lg:col-span-3">
+            <CardHeader>
+              <CardTitle><Award /> Skill breakdown</CardTitle>
+              <CardDescription>How your resume scores against each competency in the job description.</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-5">
+              {displaySkills.map((skill, i) => (
+                <div key={i} className="grid gap-2">
+                  <div className="flex items-center justify-between gap-4 text-sm">
+                    <span className="truncate font-medium">{skill.name}</span>
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">{skill.score}%</span>
+                  </div>
+                  <Progress value={skill.score} tone={scoreTone(skill.score)} label={skill.name} className="h-2" />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '2rem' }}>
-          <div className="card">
-            <h2 className="card-title text-warning"><AlertCircle /> Missing Skills</h2>
-            <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <div className="grid gap-4 sm:gap-6 md:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle><TriangleAlert /> Missing skills</CardTitle>
+              <CardDescription>Requirements we couldn&apos;t find evidence of in your resume.</CardDescription>
+            </CardHeader>
+            <CardContent>
               {missing_skills && missing_skills.length > 0 ? (
-                missing_skills.map((skill, idx) => (
-                  <li key={idx} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'var(--warning-light)', padding: '0.75rem', borderRadius: 'var(--radius-sm)' }}>
-                    <AlertCircle size={16} className="text-warning" /> <span>{skill}</span>
-                  </li>
-                ))
+                <div className="flex flex-wrap gap-2">
+                  {missing_skills.map((skill, idx) => (
+                    <Badge key={idx} variant="warning" size="lg">{skill}</Badge>
+                  ))}
+                </div>
               ) : (
-                <li style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--success)' }}>
-                  <CheckCircle size={16} /> No major skills missing!
-                </li>
+                <p className="flex items-center gap-2 text-sm text-success">
+                  <CheckCircle2 className="size-4" /> No major skills missing.
+                </p>
               )}
-            </ul>
-          </div>
+            </CardContent>
+          </Card>
 
-          <div className="card">
-            <h2 className="card-title text-success"><Lightbulb /> Improvement Suggestions</h2>
-            <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          <Card>
+            <CardHeader>
+              <CardTitle><Lightbulb /> Suggested improvements</CardTitle>
+              <CardDescription>Concrete edits to strengthen this application.</CardDescription>
+            </CardHeader>
+            <CardContent>
               {feedback?.suggestions?.length > 0 ? (
-                feedback.suggestions.map((sug, idx) => (
-                  <li key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', background: 'var(--success-light)', padding: '0.75rem', borderRadius: 'var(--radius-sm)' }}>
-                    <CheckCircle size={16} className="text-success" style={{ marginTop: '0.2rem', flexShrink: 0 }} /> 
-                    <span>{sug}</span>
-                  </li>
-                ))
+                <ol className="grid gap-3">
+                  {feedback.suggestions.map((sug, idx) => (
+                    <li key={idx} className="flex gap-3 text-sm leading-relaxed">
+                      <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-[11px] text-muted-foreground">
+                        {idx + 1}
+                      </span>
+                      <span>{sug}</span>
+                    </li>
+                  ))}
+                </ol>
               ) : (
-                <li>No suggestions available.</li>
+                <p className="text-sm text-muted-foreground">No suggestions available.</p>
               )}
-            </ul>
-          </div>
+            </CardContent>
+          </Card>
         </div>
 
-        <div className="card" style={{ marginTop: '1rem' }}>
-          <h2 className="card-title text-primary"><Award /> ATS Optimization Tips</h2>
-          <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <Card>
+          <CardHeader>
+            <CardTitle><ListChecks /> ATS optimization tips</CardTitle>
+            <CardDescription>Formatting and structure changes that help automated screeners parse your resume.</CardDescription>
+          </CardHeader>
+          <CardContent>
             {feedback?.ats_tips?.length > 0 ? (
-              feedback.ats_tips.map((tip, idx) => (
-                <li key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', padding: '0.75rem', borderLeft: '3px solid var(--primary-color)', background: 'var(--primary-light)' }}>
-                  <span>{tip}</span>
-                </li>
-              ))
+              <ul className="grid gap-3 md:grid-cols-2">
+                {feedback.ats_tips.map((tip, idx) => (
+                  <li key={idx} className="flex gap-3 rounded-lg border bg-muted/30 p-3.5 text-sm leading-relaxed">
+                    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-brand" />
+                    <span>{tip}</span>
+                  </li>
+                ))}
+              </ul>
             ) : (
-              <li>No ATS tips given.</li>
+              <p className="text-sm text-muted-foreground">No ATS tips given.</p>
             )}
-          </ul>
-        </div>
+          </CardContent>
+        </Card>
       </div>
     </div>
   );
-}
+};
 
 export default Dashboard;

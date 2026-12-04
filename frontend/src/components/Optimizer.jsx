@@ -1,34 +1,41 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { 
-  ArrowLeft, Sliders, Cpu, CheckCircle, AlertCircle, Copy, Download, 
-  Sparkles, RefreshCw, Terminal, ChevronRight, HelpCircle, FileText 
+import {
+  ArrowLeft, CheckCircle2, ChevronDown, Copy, Download, FileText, ListChecks, Plus,
+  RefreshCw, Sparkles, Target,
 } from 'lucide-react';
 import axios from 'axios';
+import { toast } from 'sonner';
+import { Button } from './ui/button';
+import { Badge, StatusDot } from './ui/badge';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
+import { Textarea } from './ui/input';
+import { Alert, Progress, ScoreRing, Skeleton, Spinner } from './ui/feedback';
+import { EmptyState, PageHeader } from './ui/page';
+import { cn, scoreTone } from '@/lib/utils';
+
+const TARGET = 80;
 
 const Optimizer = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const textareaRef = useRef(null);
 
-  // States
   const [result, setResult] = useState(null);
   const [editedText, setEditedText] = useState('');
   const [jobDescription, setJobDescription] = useState('');
-  
+
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [rescanError, setRescanError] = useState('');
-  
+
   const [activeSkillSuggestions, setActiveSkillSuggestions] = useState('');
   const [suggestions, setSuggestions] = useState([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [suggestionError, setSuggestionError] = useState('');
 
-  const [toastMessage, setToastMessage] = useState('');
   const [checkedItems, setCheckedItems] = useState(new Set());
   const [showJobDesc, setShowJobDesc] = useState(false);
 
-  // Load initial state
   useEffect(() => {
     const initialResult = location.state?.result || JSON.parse(localStorage.getItem('latest_analysis') || 'null');
     if (initialResult) {
@@ -38,105 +45,77 @@ const Optimizer = () => {
     }
   }, [location]);
 
-  // Show Toast helper
-  const triggerToast = (msg) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(''), 3000);
-  };
-
   if (!result) {
     return (
-      <div className="card text-center" style={{ padding: '4rem 2rem', border: '1px dashed var(--border-color)', marginTop: '2rem' }}>
-        <AlertCircle size={48} className="text-warning" style={{ margin: '0 auto 1.5rem', display: 'block' }} />
-        <h2 style={{ color: 'var(--warning)', fontFamily: 'var(--font-primary)', marginBottom: '1rem' }}>NO ACTIVE RESUME SESSION</h2>
-        <p className="text-muted" style={{ maxWidth: '500px', margin: '0 auto 2rem' }}>
-          Please go to the Hub, upload your resume, and run the initial scan before opening the Optimizer Sandbox.
-        </p>
-        <button className="btn btn-primary" onClick={() => navigate('/')}>
-          GO TO HUB
-        </button>
-      </div>
+      <EmptyState
+        icon={Sparkles}
+        title="No resume to optimize yet"
+        description="Run an analysis first — the optimizer opens your resume next to its gap report so you can edit and re-score."
+        action={<Button onClick={() => navigate('/')}>Analyze a resume</Button>}
+        className="mt-6"
+      />
     );
   }
 
-  const { score, missing_skills, feedback, skills_breakdown } = result;
+  const { score, missing_skills, feedback } = result;
+  const tone = scoreTone(score);
 
-  // Handle Quick Rescan
   const handleRescan = async () => {
     if (!editedText || !jobDescription) {
-      return setRescanError('Both resume text and job description are required for rescanning.');
+      return setRescanError('Both resume text and a job description are required to re-score.');
     }
     setIsAnalyzing(true);
     setRescanError('');
-
     try {
       const response = await axios.post('/api/analyze', {
         resume_text: editedText,
         job_description: jobDescription
       }, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
-        }
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
       });
-      
       setResult(response.data);
       localStorage.setItem('latest_analysis', JSON.stringify(response.data));
-      triggerToast('Scan completed! Match metrics updated.');
+      toast.success('Score updated', { description: `New match score: ${response.data.score}` });
     } catch (err) {
-      setRescanError(err.response?.data?.error || 'Quick scan failed. Connection offline.');
+      setRescanError(err.response?.data?.error || 'Re-score failed. Please check your connection.');
     } finally {
       setIsAnalyzing(false);
     }
   };
 
-  // Generate bullet suggestions for a missing skill
   const fetchSuggestions = async (skill) => {
     if (activeSkillSuggestions === skill) {
-      // Toggle accordion closed
       setActiveSkillSuggestions('');
       return;
     }
-
     setActiveSkillSuggestions(skill);
     setSuggestions([]);
     setLoadingSuggestions(true);
     setSuggestionError('');
-
     try {
       const response = await axios.post('/api/optimize/suggest', {
         resume_text: editedText,
         job_description: jobDescription,
         missing_skill: skill
       }, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
-        }
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
       });
-
       setSuggestions(response.data.bullet_points || []);
     } catch (err) {
-      setSuggestionError(err.response?.data?.error || 'Failed to generate recommendations.');
+      setSuggestionError(err.response?.data?.error || 'Failed to generate suggestions.');
     } finally {
       setLoadingSuggestions(false);
     }
   };
 
-  // Insert bullet point at text cursor position
   const handleInsertSuggestion = (bulletText) => {
     const textarea = textareaRef.current;
     if (!textarea) return;
-
     const startPos = textarea.selectionStart;
     const endPos = textarea.selectionEnd;
-    const currentText = editedText;
-
     const insertion = `\n- ${bulletText}\n`;
-    const newText = currentText.substring(0, startPos) + insertion + currentText.substring(endPos);
-    setEditedText(newText);
-
-    triggerToast('Injected bullet point into editor.');
-
-    // Refocus and place cursor after inserted text
+    setEditedText(editedText.substring(0, startPos) + insertion + editedText.substring(endPos));
+    toast.success('Bullet inserted at your cursor');
     setTimeout(() => {
       textarea.focus();
       const newCursorPos = startPos + insertion.length;
@@ -144,387 +123,218 @@ const Optimizer = () => {
     }, 50);
   };
 
-  // Copy updated text
   const handleCopyText = () => {
     navigator.clipboard.writeText(editedText);
-    triggerToast('Resume content copied to clipboard.');
+    toast.success('Resume copied to clipboard');
   };
 
-  // Export as file
   const handleDownload = () => {
-    const element = document.createElement("a");
+    const element = document.createElement('a');
     const file = new Blob([editedText], { type: 'text/plain' });
     element.href = URL.createObjectURL(file);
-    element.download = "optimized-resume.txt";
+    element.download = 'optimized-resume.txt';
     document.body.appendChild(element);
     element.click();
     document.body.removeChild(element);
-    triggerToast('Downloaded optimized text file.');
+    toast.success('Downloaded optimized-resume.txt');
   };
 
-  // Toggle checklist item
   const toggleCheckedItem = (index) => {
-    const newChecked = new Set(checkedItems);
-    if (newChecked.has(index)) {
-      newChecked.delete(index);
-    } else {
-      newChecked.add(index);
-    }
-    setCheckedItems(newChecked);
+    const next = new Set(checkedItems);
+    if (next.has(index)) next.delete(index); else next.add(index);
+    setCheckedItems(next);
   };
 
-  // Circular progress math
-  const radius = 50;
-  const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (score / 100) * circumference;
-  
-  let scoreColor = 'var(--danger)';
-  if (score >= 75) scoreColor = 'var(--success)';
-  else if (score >= 50) scoreColor = 'var(--warning)';
+  const words = editedText.split(/\s+/).filter(Boolean).length;
+  const totalSteps = feedback?.suggestions?.length || 0;
 
   return (
-    <div className="optimizer-container animate-fade-in" style={{ paddingBottom: '4rem', marginTop: '1rem' }}>
-      
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <button className="btn btn-outline" onClick={() => navigate('/dashboard')}>
-          <ArrowLeft size={18} /> BACK TO DASHBOARD
-        </button>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--primary-color)' }}>
-          <Sliders size={22} />
-          <span style={{ fontFamily: 'var(--font-primary)', letterSpacing: '1px', fontWeight: 'bold', textTransform: 'uppercase' }}>ATS Sandbox Optimizer</span>
-        </div>
-      </div>
+    <div className="animate-fade-up">
+      <PageHeader
+        eyebrow={
+          <Button variant="link" className="text-muted-foreground hover:text-foreground" onClick={() => navigate('/dashboard')}>
+            <ArrowLeft className="size-3.5" /> Back to report
+          </Button>
+        }
+        title="Optimizer"
+        description="Edit your resume alongside its gap analysis, insert AI-generated bullet points, then re-score."
+      />
 
-      {/* Main Split Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(450px, 1fr))', gap: '2rem' }}>
-        
-        {/* LEFT COLUMN: RESUME EDITOR */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', minHeight: '650px', padding: '1.5rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
-            <h3 style={{ margin: 0, fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Terminal size={18} /> // EDIT_BUFFER: RESUME_TEXT
-            </h3>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-              Words: {editedText.split(/\s+/).filter(Boolean).length} | Characters: {editedText.length}
+      <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        {/* Editor */}
+        <Card className="flex flex-col overflow-hidden lg:sticky lg:top-20">
+          <div className="flex items-center justify-between gap-3 border-b px-4 py-3 sm:px-5">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <FileText className="size-4 text-muted-foreground" /> Resume text
+            </div>
+            <div className="font-mono text-xs text-muted-foreground tabular-nums">
+              {words} words · {editedText.length} chars
             </div>
           </div>
-
           <textarea
             ref={textareaRef}
-            className="form-control"
-            style={{ 
-              flex: 1, 
-              width: '100%', 
-              fontFamily: 'monospace', 
-              fontSize: '0.9rem', 
-              lineHeight: '1.5',
-              resize: 'none',
-              background: 'rgba(0,0,0,0.08)',
-              border: '1px solid var(--border-color)',
-              borderRadius: 'var(--radius-md)',
-              padding: '1rem',
-              color: 'var(--text-color)',
-              marginBottom: '1rem'
-            }}
+            aria-label="Resume text"
+            className="scrollbar-thin min-h-[420px] w-full flex-1 resize-none bg-transparent px-4 py-4 font-mono text-[13px] leading-6 outline-none placeholder:text-muted-foreground/70 sm:px-5 lg:h-[calc(100dvh-17rem)]"
             value={editedText}
             onChange={(e) => setEditedText(e.target.value)}
-            placeholder="Paste or edit your CV text here..."
+            placeholder="Paste or edit your resume text here…"
           />
-
           {rescanError && (
-            <div style={{ background: 'var(--danger-light)', border: '1px solid rgba(244,63,94,0.2)', color: 'var(--danger)', padding: '0.75rem', borderRadius: 'var(--radius-md)', marginBottom: '1rem', fontSize: '0.85rem' }}>
-              ⚠️ ERROR: {rescanError}
+            <div className="px-4 pb-3 sm:px-5">
+              <Alert variant="destructive">{rescanError}</Alert>
             </div>
           )}
-
-          {/* Action Bar */}
-          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <button 
-              className="btn btn-primary" 
-              style={{ flex: '2 1 auto', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }} 
-              onClick={handleRescan} 
-              disabled={isAnalyzing}
-            >
-              <RefreshCw size={16} className={isAnalyzing ? "spin" : ""} style={{ animation: isAnalyzing ? 'spin 1s linear infinite' : 'none' }} />
-              {isAnalyzing ? 'RUNNING RESCAN...' : 'RECALCULATE SCORE'}
-            </button>
-            
-            <button 
-              className="btn btn-outline" 
-              style={{ flex: '1 1 auto', padding: '0.75rem 1rem' }} 
-              onClick={handleCopyText} 
-              title="Copy Text"
-            >
-              <Copy size={16} /> <span className="hide-on-mobile">COPY</span>
-            </button>
-
-            <button 
-              className="btn btn-outline" 
-              style={{ flex: '1 1 auto', padding: '0.75rem 1rem' }} 
-              onClick={handleDownload} 
-              title="Download Text"
-            >
-              <Download size={16} /> <span className="hide-on-mobile">DOWNLOAD</span>
-            </button>
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN: CONTROL PANEL */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          
-          {/* 1. Interactive Match Score Card */}
-          <div className="card" style={{ display: 'flex', alignItems: 'center', gap: '2rem', padding: '1.5rem' }}>
-            
-            <div style={{ position: 'relative', width: '120px', height: '120px', flexShrink: 0 }}>
-              <svg width="120" height="120" viewBox="0 0 120 120">
-                <circle cx="60" cy="60" r={radius} fill="transparent" stroke="var(--border-color)" strokeWidth="8" />
-                <circle
-                  cx="60" cy="60" r={radius}
-                  fill="transparent"
-                  stroke={scoreColor}
-                  strokeWidth="8"
-                  strokeLinecap="round"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={strokeDashoffset}
-                  style={{ transition: 'stroke-dashoffset 1s ease-out', transform: 'rotate(-90deg)', transformOrigin: '50% 50%' }}
-                />
-              </svg>
-              <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column' }}>
-                <span style={{ fontSize: '1.8rem', fontWeight: 800, color: scoreColor }}>{score}%</span>
-              </div>
+          <div className="flex flex-wrap items-center gap-2 border-t bg-muted/30 px-4 py-3 sm:px-5">
+            <Button onClick={handleRescan} disabled={isAnalyzing} className="flex-1 sm:flex-none">
+              {isAnalyzing ? <Spinner /> : <RefreshCw />}
+              {isAnalyzing ? 'Re-scoring…' : 'Recalculate score'}
+            </Button>
+            <div className="ml-auto flex gap-2">
+              <Button variant="outline" size="icon" onClick={handleCopyText} aria-label="Copy text" title="Copy text">
+                <Copy />
+              </Button>
+              <Button variant="outline" size="icon" onClick={handleDownload} aria-label="Download as text" title="Download .txt">
+                <Download />
+              </Button>
             </div>
+          </div>
+        </Card>
 
-            <div>
-              <h4 style={{ margin: '0 0 0.5rem 0', color: 'var(--primary-color)', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Cpu size={16} /> MATCH OPTIMIZATION MATRIX
-              </h4>
-              <p className="text-muted" style={{ margin: '0 0 0.75rem 0', fontSize: '0.85rem' }}>
-                Your CV match index is calculated dynamically. Aim to pass the standard recruiter filter of <b>80%</b> to qualify.
+        {/* Control panel */}
+        <div className="grid gap-4 sm:gap-6">
+          <Card className="flex items-center gap-5 p-5">
+            <ScoreRing value={score} tone={tone} size={92} stroke={8}>
+              <span className="text-2xl font-semibold tabular-nums">{score}</span>
+            </ScoreRing>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <Target className="size-4 text-muted-foreground" /> Match score
+              </div>
+              <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+                Aim for <span className="font-medium text-foreground">{TARGET}+</span> to clear most recruiter filters.
               </p>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <div style={{ flex: 1, height: '4px', background: 'var(--border-color)', borderRadius: '2px' }}>
-                  <div style={{ height: '100%', width: `${Math.min(100, score)}%`, background: scoreColor, borderRadius: '2px', transition: 'width 1s ease-out' }}></div>
-                </div>
-                <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-primary)' }}>TARGET: 80%</span>
-              </div>
+              <Progress value={score} tone={tone} marker={TARGET} className="mt-3" label="Match score" />
             </div>
+          </Card>
 
-          </div>
-
-          {/* 2. Interactive Skills Gap Injector */}
-          <div className="card" style={{ padding: '1.5rem' }}>
-            <h3 style={{ margin: '0 0 1rem 0', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
-              <Sparkles size={18} className="text-warning" /> IDENTIFIED GAPS & AI INJECTOR
-            </h3>
-            <p className="text-muted" style={{ fontSize: '0.85rem', marginBottom: '1.25rem' }}>
-              Select a missing competency keyword to call Gemini AI. We will generate tailored bullet points that you can insert at your cursor.
-            </p>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          <Card>
+            <CardHeader>
+              <CardTitle><Sparkles /> Skill gaps</CardTitle>
+              <CardDescription>Pick a missing skill to generate tailored bullet points you can insert at your cursor.</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-2">
               {missing_skills && missing_skills.length > 0 ? (
-                missing_skills.map((skill, idx) => (
-                  <div key={idx} style={{ border: '1px solid var(--border-color)', borderRadius: '6px', overflow: 'hidden', background: 'rgba(0,0,0,0.1)' }}>
-                    
-                    {/* Header trigger */}
-                    <div 
-                      onClick={() => fetchSuggestions(skill)}
-                      style={{ 
-                        display: 'flex', 
-                        justifyContent: 'space-between', 
-                        alignItems: 'center', 
-                        padding: '0.75rem 1rem', 
-                        cursor: 'pointer',
-                        background: activeSkillSuggestions === skill ? 'var(--primary-light)' : 'transparent',
-                        transition: 'var(--transition)'
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--warning)' }}></span>
-                        <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>{skill}</span>
-                      </div>
-                      <button 
-                        className="btn btn-outline" 
-                        style={{ fontSize: '0.7rem', padding: '0.2rem 0.6rem', height: 'auto', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
+                missing_skills.map((skill, idx) => {
+                  const open = activeSkillSuggestions === skill;
+                  return (
+                    <div key={idx} className={cn('overflow-hidden rounded-lg border transition-colors', open && 'border-foreground/15 bg-muted/30')}>
+                      <button
+                        type="button"
+                        aria-expanded={open}
+                        onClick={() => fetchSuggestions(skill)}
+                        className="flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left text-sm outline-none transition-colors hover:bg-muted/50 focus-visible:bg-muted/60"
                       >
-                        {activeSkillSuggestions === skill ? 'COLLAPSE' : 'GENERATE SUGGESTIONS'}
-                        <ChevronRight size={10} style={{ transform: activeSkillSuggestions === skill ? 'rotate(90deg)' : 'none', transition: 'transform 0.3s' }} />
+                        <StatusDot tone="warning" />
+                        <span className="flex-1 font-medium">{skill}</span>
+                        <span className="text-xs text-muted-foreground">{open ? 'Hide' : 'Suggest'}</span>
+                        <ChevronDown className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-180')} />
                       </button>
-                    </div>
-
-                    {/* Suggestions Content */}
-                    {activeSkillSuggestions === skill && (
-                      <div style={{ padding: '1rem', borderTop: '1px solid var(--border-color)', background: 'rgba(0,0,0,0.2)' }} className="animate-fade-in">
-                        
-                        {loadingSuggestions ? (
-                          <div style={{ padding: '1rem 0', textAlign: 'center', fontSize: '0.8rem', color: 'var(--primary-color)' }}>
-                            <RefreshCw size={16} className="spin" style={{ display: 'inline-block', marginRight: '0.5rem', animation: 'spin 1s linear infinite' }} />
-                            ANALYZING BACKGROUND & GENERATING STATEMENTS...
-                          </div>
-                        ) : suggestionError ? (
-                          <div style={{ fontSize: '0.8rem', color: 'var(--danger)' }}>
-                            ⚠️ {suggestionError}
-                          </div>
-                        ) : (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>
-                              Click any generated statement below to insert it at your cursor location in the editor:
+                      {open && (
+                        <div className="animate-fade-in border-t px-3.5 py-3">
+                          {loadingSuggestions ? (
+                            <div className="grid gap-2">
+                              <Skeleton className="h-12" />
+                              <Skeleton className="h-12" />
+                              <Skeleton className="h-12 w-4/5" />
                             </div>
-                            {suggestions.map((bullet, bIdx) => (
-                              <div 
-                                key={bIdx}
-                                onClick={() => handleInsertSuggestion(bullet)}
-                                style={{ 
-                                  background: 'rgba(0, 0, 0, 0.05)', 
-                                  border: '1px dashed var(--border-color)', 
-                                  padding: '0.75rem', 
-                                  borderRadius: 'var(--radius-md)',
-                                  fontSize: '0.85rem',
-                                  cursor: 'pointer',
-                                  transition: 'all 0.2s',
-                                  color: '#e5e7eb',
-                                  textAlign: 'left'
-                                }}
-                                onMouseEnter={(e) => {
-                                  e.currentTarget.style.background = 'var(--primary-light)';
-                                  e.currentTarget.style.borderColor = 'var(--primary-color)';
-                                }}
-                                onMouseLeave={(e) => {
-                                  e.currentTarget.style.background = 'rgba(0, 0, 0, 0.05)';
-                                  e.currentTarget.style.borderColor = 'var(--border-color)';
-                                }}
-                              >
-                                {bullet}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))
+                          ) : suggestionError ? (
+                            <Alert variant="destructive">{suggestionError}</Alert>
+                          ) : (
+                            <div className="grid gap-2">
+                              <p className="text-xs text-muted-foreground">Click a suggestion to insert it into your resume.</p>
+                              {suggestions.map((bullet, bIdx) => (
+                                <button
+                                  key={bIdx}
+                                  type="button"
+                                  onClick={() => handleInsertSuggestion(bullet)}
+                                  className="group flex cursor-pointer gap-2.5 rounded-lg border border-dashed bg-card p-3 text-left text-[13px] leading-relaxed outline-none transition-colors hover:border-brand/50 hover:bg-brand/[0.04] focus-visible:border-brand"
+                                >
+                                  <Plus className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-brand" />
+                                  {bullet}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               ) : (
-                <div style={{ padding: '1.5rem', textAlign: 'center', background: 'var(--success-light)', border: '1px solid var(--success)', borderRadius: 'var(--radius-md)' }}>
-                  <CheckCircle size={28} className="text-success" style={{ margin: '0 auto 0.5rem' }} />
-                  <div style={{ color: 'var(--success)', fontSize: '0.9rem', fontWeight: 600 }}>0 CORE GAPS IDENTIFIED</div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Excellent! Your CV captures all critical job spec parameters.</div>
-                </div>
+                <Alert variant="success" title="No gaps found">
+                  Your resume covers every critical requirement in this job description.
+                </Alert>
               )}
-            </div>
+            </CardContent>
+          </Card>
 
-          </div>
-
-          {/* 3. Suggestions & Checklist */}
-          <div className="card" style={{ padding: '1.5rem' }}>
-            <h3 style={{ margin: '0 0 1rem 0', fontSize: '1.1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
-              <CheckCircle size={18} className="text-success" /> OPTIMIZATION ACTION STEPS
-            </h3>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {feedback?.suggestions && feedback.suggestions.length > 0 ? (
-                feedback.suggestions.map((sug, idx) => (
-                  <div 
-                    key={idx}
-                    onClick={() => toggleCheckedItem(idx)}
-                    style={{ 
-                      display: 'flex', 
-                      alignItems: 'flex-start', 
-                      gap: '0.75rem', 
-                      padding: '0.6rem',
-                      borderRadius: '4px',
-                      cursor: 'pointer',
-                      background: checkedItems.has(idx) ? 'var(--success-light)' : 'transparent',
-                      opacity: checkedItems.has(idx) ? 0.6 : 1,
-                      transition: 'all 0.2s'
-                    }}
-                  >
-                    <input 
-                      type="checkbox" 
-                      checked={checkedItems.has(idx)}
-                      onChange={() => {}} // handled by parent div click
-                      style={{ marginTop: '0.2rem', cursor: 'pointer' }}
-                    />
-                    <span style={{ fontSize: '0.85rem', textDecoration: checkedItems.has(idx) ? 'line-through' : 'none' }}>
-                      {sug}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                  No optimization suggestions available.
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 4. Collapsible Job Description Reference */}
-          <div className="card" style={{ padding: '1rem 1.5rem' }}>
-            <div 
-              onClick={() => setShowJobDesc(!showJobDesc)}
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-color)' }}>
-                <FileText size={16} />
-                <span style={{ fontSize: '0.9rem', fontWeight: 600, fontFamily: 'var(--font-primary)' }}>TARGET JOB SPEC PARAMETERS</span>
+          <Card>
+            <CardHeader>
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle><ListChecks /> Action steps</CardTitle>
+                {totalSteps > 0 && (
+                  <Badge variant="muted" className="tabular-nums">{checkedItems.size}/{totalSteps} done</Badge>
+                )}
               </div>
-              <ChevronRight size={16} style={{ transform: showJobDesc ? 'rotate(90deg)' : 'none', transition: 'transform 0.3s' }} />
-            </div>
+            </CardHeader>
+            <CardContent className="grid gap-1">
+              {totalSteps > 0 ? (
+                feedback.suggestions.map((sug, idx) => {
+                  const done = checkedItems.has(idx);
+                  return (
+                    <label
+                      key={idx}
+                      className="flex cursor-pointer items-start gap-3 rounded-lg px-2 py-2 text-sm transition-colors hover:bg-muted/50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={done}
+                        onChange={() => toggleCheckedItem(idx)}
+                        className="mt-0.5 size-4 shrink-0 cursor-pointer accent-[var(--brand)]"
+                      />
+                      <span className={cn('leading-relaxed transition-colors', done && 'text-muted-foreground line-through')}>{sug}</span>
+                    </label>
+                  );
+                })
+              ) : (
+                <p className="text-sm text-muted-foreground">No optimization suggestions available.</p>
+              )}
+            </CardContent>
+          </Card>
 
+          <Card className="overflow-hidden">
+            <button
+              type="button"
+              aria-expanded={showJobDesc}
+              onClick={() => setShowJobDesc(!showJobDesc)}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 px-5 py-4 text-left text-sm font-semibold outline-none transition-colors hover:bg-muted/30 focus-visible:bg-muted/40"
+            >
+              <span className="flex items-center gap-2"><FileText className="size-4 text-muted-foreground" /> Target job description</span>
+              <ChevronDown className={cn('size-4 text-muted-foreground transition-transform', showJobDesc && 'rotate-180')} />
+            </button>
             {showJobDesc && (
-              <div 
-                style={{ 
-                  marginTop: '1rem', 
-                  maxHeight: '150px', 
-                  overflowY: 'auto', 
-                  background: 'rgba(0,0,0,0.3)', 
-                  padding: '0.75rem', 
-                  borderRadius: '4px', 
-                  fontSize: '0.8rem', 
-                  color: 'var(--text-muted)',
-                  whiteSpace: 'pre-wrap',
-                  border: '1px solid var(--border-color)'
-                }}
-                className="animate-fade-in"
-              >
-                {jobDescription}
+              <div className="animate-fade-in border-t px-5 py-4">
+                <Textarea
+                  aria-label="Target job description"
+                  className="scrollbar-thin min-h-40 resize-y text-[13px]"
+                  value={jobDescription}
+                  onChange={(e) => setJobDescription(e.target.value)}
+                />
               </div>
             )}
-          </div>
-
+          </Card>
         </div>
-
       </div>
-
-      {/* Floating System Notification / Toast */}
-      {toastMessage && (
-        <div style={{
-          position: 'fixed',
-          bottom: '2rem',
-          right: '2rem',
-          background: 'var(--card-bg)',
-          border: '1px solid var(--border-color)',
-          boxShadow: '0 4px 20px rgba(0, 0, 0, 0.15)',
-          color: 'var(--text-color)',
-          padding: '0.75rem 1.5rem',
-          borderRadius: 'var(--radius-md)',
-          zIndex: 99999,
-          fontFamily: 'var(--font-secondary)',
-          fontSize: '0.9rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem'
-        }} className="animate-fade-in">
-          <Cpu size={16} className="text-primary" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
-
-      {/* CSS Spin Keyframes utility */}
-      <style>{`
-        @keyframes spin { 100% { transform: rotate(360deg); } }
-        .spin { animation: spin 1s linear infinite; }
-      `}</style>
-
     </div>
   );
 };

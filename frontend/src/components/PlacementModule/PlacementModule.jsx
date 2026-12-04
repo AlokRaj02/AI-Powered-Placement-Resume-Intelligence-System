@@ -1,16 +1,86 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { toast } from 'sonner';
+import {
+  ArrowRight, Award, BookOpen, Briefcase, Building2, CalendarDays, Check, CheckCircle2,
+  Edit3, ExternalLink, FileCheck, GraduationCap, IndianRupee, Layers, LogOut, RefreshCw,
+  Search, Send, ShieldCheck, Sliders, Sparkles, Unlock, X, XCircle,
+} from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import AuthModal from '../auth/AuthModal';
-import {
-  Briefcase, CheckCircle, XCircle, Award, BookOpen, Search,
-  ShieldAlert, Sparkles, RefreshCw, Lock, Edit3, Send,
-  Sliders, Layers, ExternalLink, FileCheck, GraduationCap, LogOut, ShieldCheck
-} from 'lucide-react';
-import './PlacementModule.css';
+import { Button } from '../ui/button';
+import { Badge } from '../ui/badge';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
+import { Input, Textarea, Field } from '../ui/input';
+import { Alert, Progress, Skeleton, Spinner } from '../ui/feedback';
+import { Tabs, TabsContent, TabsList, TabsTrigger, TabCount } from '../ui/tabs';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
+import { EmptyState, IconTile, MetaList, PageHeader, SectionHeading } from '../ui/page';
+import { cn, formatDate, humanize, initials } from '@/lib/utils';
 
 const DJANGO_API_BASE = import.meta.env.VITE_DJANGO_API_BASE || '/api/p06';
+
+const STAGES = ['APPLIED', 'SHORTLISTED', 'ONLINE_TEST', 'INTERVIEW', 'SELECTED'];
+
+// eslint-disable-next-line react-refresh/only-export-components
+export const statusVariant = (st) => {
+  switch (st) {
+    case 'SELECTED': return 'success';
+    case 'INTERVIEW':
+    case 'ONLINE_TEST':
+    case 'SHORTLISTED': return 'info';
+    case 'REJECTED': return 'destructive';
+    default: return 'brand';
+  }
+};
+
+function GateCard({ icon, tone, title, children, actions, footer }) {
+  return (
+    <div className="mx-auto max-w-md animate-fade-up pt-6 sm:pt-12">
+      <Card className="p-8 text-center">
+        <IconTile icon={icon} tone={tone} size="lg" className="mx-auto mb-5" />
+        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <div className="mt-2 text-sm leading-relaxed text-pretty text-muted-foreground">{children}</div>
+        {actions && <div className="mt-6 flex flex-col justify-center gap-2 sm:flex-row">{actions}</div>}
+        {footer && <div className="mt-6 border-t pt-5 text-[13px] text-muted-foreground">{footer}</div>}
+      </Card>
+    </div>
+  );
+}
+
+function StageTracker({ status }) {
+  const activeIdx = STAGES.indexOf(status);
+  return (
+    <ol className="scrollbar-none mt-5 flex items-center overflow-x-auto pb-1">
+      {STAGES.map((st, idx) => {
+        const done = idx <= activeIdx;
+        const current = idx === activeIdx;
+        return (
+          <li key={st} className="flex flex-1 items-center last:flex-none">
+            <div className="flex flex-col items-center gap-1.5">
+              <span
+                className={cn(
+                  'flex size-6 items-center justify-center rounded-full border text-[11px] font-medium transition-colors',
+                  done ? 'border-brand bg-brand text-brand-foreground' : 'bg-card text-muted-foreground',
+                  current && 'ring-4 ring-brand/15'
+                )}
+              >
+                {done && !current ? <Check className="size-3.5" /> : idx + 1}
+              </span>
+              <span className={cn('text-[11px] whitespace-nowrap', done ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+                {humanize(st)}
+              </span>
+            </div>
+            {idx < STAGES.length - 1 && (
+              <span className={cn('mx-2 mb-5 h-px min-w-6 flex-1', idx < activeIdx ? 'bg-brand' : 'bg-border')} />
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 const PlacementModule = () => {
   const navigate = useNavigate();
@@ -20,20 +90,16 @@ const PlacementModule = () => {
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState('login');
 
-  const [activeTab, setActiveTab] = useState('drives'); // 'drives' | 'applications' | 'simulator'
-  const [drives, setDrives] = useState([]);
+  const [activeTab, setActiveTab] = useState('drives');
   const [searchQuery, setSearchQuery] = useState('');
   const [studentOverview, setStudentOverview] = useState(null);
   const [selectedDriveEval, setSelectedDriveEval] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [toast, setToast] = useState('');
 
-  // Applications State
   const [applications, setApplications] = useState([]);
   const [appsLoading, setAppsLoading] = useState(false);
 
-  // Edit Profile Modal State
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [profileForm, setProfileForm] = useState({
     student_name: '',
@@ -44,17 +110,13 @@ const PlacementModule = () => {
   });
   const [profileSaving, setProfileSaving] = useState(false);
 
-  // What-If Simulator State
   const [simCgpa, setSimCgpa] = useState('8.5');
   const [simDepartment, setSimDepartment] = useState('Computer Science');
   const [simAddedSkills, setSimAddedSkills] = useState('Docker, Python, Machine Learning');
   const [simResult, setSimResult] = useState(null);
   const [simLoading, setSimLoading] = useState(false);
 
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 3500);
-  };
+  const showToast = (msg) => toast(msg);
 
   const getAuthHeaders = () => {
     const t = token || localStorage.getItem('token');
@@ -74,14 +136,13 @@ const PlacementModule = () => {
     setLoading(true);
     setError(null);
     try {
-      const [driveRes, overviewRes] = await Promise.all([
+      const [, overviewRes] = await Promise.all([
         axios.get(`${DJANGO_API_BASE}/drives${searchQuery ? `?q=${encodeURIComponent(searchQuery)}` : ''}`, getAuthHeaders()),
         axios.get(
           `${DJANGO_API_BASE}/overview/${encodeURIComponent(studentId)}${user?.username ? `?name=${encodeURIComponent(user.username)}` : ''}`,
           getAuthHeaders()
         )
       ]);
-      setDrives(driveRes.data);
       setStudentOverview(overviewRes.data);
       if (overviewRes.data?.profile) {
         setSimCgpa(String(overviewRes.data.profile.cgpa || '8.0'));
@@ -89,7 +150,7 @@ const PlacementModule = () => {
       }
     } catch (err) {
       console.error('Error fetching placement data:', err);
-      setError(err.response?.data?.error || 'Could not connect to Student Placement API. Please try again.');
+      setError(err.response?.data?.error || 'Could not connect to the placement service. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -113,6 +174,7 @@ const PlacementModule = () => {
       loadData();
       fetchApplications();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, isAdmin, studentId]);
 
   const handleSearchSubmit = (e) => {
@@ -126,7 +188,7 @@ const PlacementModule = () => {
       setSelectedDriveEval(evalRes.data);
     } catch (err) {
       console.error('Error fetching drive evaluation:', err);
-      showToast('Failed to load drive details.');
+      toast.error('Failed to load drive details.');
     }
   };
 
@@ -137,10 +199,10 @@ const PlacementModule = () => {
         { student_id: studentId, drive_id: driveId },
         getAuthHeaders()
       );
-      showToast(res.data.message || 'Application submitted!');
+      toast.success(res.data.message || 'Application submitted');
       await Promise.all([loadData(), fetchApplications()]);
     } catch (err) {
-      showToast(err.response?.data?.error || 'Could not apply to drive.');
+      toast.error(err.response?.data?.error || 'Could not apply to this drive.');
     }
   };
 
@@ -192,10 +254,10 @@ const PlacementModule = () => {
         getAuthHeaders()
       );
       setIsEditProfileOpen(false);
-      showToast('Your profile was updated & eligibility recalculated!');
+      toast.success('Profile updated', { description: 'Eligibility has been recalculated.' });
       await loadData();
     } catch (err) {
-      showToast(err.response?.data?.error || 'Failed to save profile.');
+      toast.error(err.response?.data?.error || 'Failed to save profile.');
     } finally {
       setProfileSaving(false);
     }
@@ -203,7 +265,7 @@ const PlacementModule = () => {
 
   const handleSyncFromResume = async () => {
     if (!latestResumeAnalysis) {
-      return showToast('Run a Resume Analysis on the Hub first to sync skills!');
+      return showToast('Run a resume analysis first to sync skills.');
     }
     try {
       const res = await axios.post(
@@ -215,10 +277,10 @@ const PlacementModule = () => {
         },
         getAuthHeaders()
       );
-      showToast(res.data.message || 'Skills synced from your latest resume!');
+      toast.success(res.data.message || 'Skills synced from your latest resume');
       await loadData();
     } catch (err) {
-      showToast(err.response?.data?.error || 'Failed to sync skills from resume.');
+      toast.error(err.response?.data?.error || 'Failed to sync skills from resume.');
     }
   };
 
@@ -237,659 +299,545 @@ const PlacementModule = () => {
       );
       setSimResult(res.data);
     } catch (err) {
-      showToast(err.response?.data?.error || 'Simulation failed.');
+      toast.error(err.response?.data?.error || 'Simulation failed.');
     } finally {
       setSimLoading(false);
     }
   };
 
-  const statusBadgeColor = (st) => {
-    switch (st) {
-      case 'SELECTED': return { bg: 'rgba(16, 185, 129, 0.2)', color: '#10b981' };
-      case 'INTERVIEW':
-      case 'ONLINE_TEST':
-      case 'SHORTLISTED': return { bg: 'rgba(56, 189, 248, 0.2)', color: '#38bdf8' };
-      case 'REJECTED': return { bg: 'rgba(244, 63, 94, 0.2)', color: '#f43f5e' };
-      default: return { bg: 'rgba(99, 102, 241, 0.2)', color: '#818cf8' };
-    }
-  };
-
-  // 1. If not logged in: require Student Login
+  // 1. Not signed in
   if (!user) {
     return (
-      <div style={{ maxWidth: '540px', margin: '3.5rem auto', padding: '1rem' }} className="animate-fade-in">
-        <div className="card text-center" style={{ padding: '3rem 2rem', borderRadius: '16px', border: '1px solid var(--border-color)', background: 'var(--card-bg)' }}>
-          <div style={{ width: '64px', height: '64px', borderRadius: '16px', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
-            <GraduationCap size={32} color="#10b981" />
-          </div>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 800, marginBottom: '0.6rem' }}>
-            Student Placement Portal
-          </h2>
-          <p className="text-muted" style={{ fontSize: '0.9rem', lineHeight: 1.6, marginBottom: '1.75rem' }}>
-            Sign in with your <strong>Student account</strong> to verify your skills, edit your academic profile, check drive eligibility, and apply to campus placements.
-          </p>
-
-          <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap', marginBottom: '1.5rem' }}>
-            <button
-              onClick={() => { setAuthMode('login'); setIsAuthOpen(true); }}
-              className="btn btn-primary"
-              style={{ padding: '0.75rem 1.5rem', borderRadius: '8px', fontWeight: 700 }}
-            >
-              Student Sign In
-            </button>
-            <button
-              onClick={() => { setAuthMode('register'); setIsAuthOpen(true); }}
-              className="btn btn-outline"
-              style={{ padding: '0.75rem 1.5rem', borderRadius: '8px', fontWeight: 600 }}
-            >
-              Register as Student
-            </button>
-          </div>
-
-          <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '1rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-            Are you a Placement Cell Teacher or Authority?{' '}
-            <button
-              onClick={() => navigate('/placement/admin')}
-              style={{ background: 'none', border: 'none', color: '#818cf8', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
-            >
-              Go to Teacher / Authority Portal
-            </button>
-          </div>
-        </div>
+      <>
+        <GateCard
+          icon={GraduationCap}
+          tone="success"
+          title="Student placement portal"
+          actions={
+            <>
+              <Button onClick={() => { setAuthMode('login'); setIsAuthOpen(true); }}>Sign in</Button>
+              <Button variant="outline" onClick={() => { setAuthMode('register'); setIsAuthOpen(true); }}>
+                Create student account
+              </Button>
+            </>
+          }
+          footer={
+            <>
+              Placement cell teacher or authority?{' '}
+              <Button variant="link" className="text-[13px]" onClick={() => navigate('/placement/admin')}>
+                Go to the authority portal
+              </Button>
+            </>
+          }
+        >
+          Sign in with your student account to verify your skills, keep your academic profile up to
+          date, check drive eligibility and apply to campus placements.
+        </GateCard>
         <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} initialMode={authMode} initialRole="user" />
-      </div>
+      </>
     );
   }
 
-  // 2. If logged in as Teacher / Authority: direct to Authority Portal
+  // 2. Signed in as authority
   if (isAdmin) {
     return (
-      <div style={{ maxWidth: '540px', margin: '3.5rem auto', padding: '1rem' }} className="animate-fade-in">
-        <div className="card text-center" style={{ padding: '3rem 2rem', borderRadius: '16px', border: '1px solid rgba(99, 102, 241, 0.3)', background: 'var(--card-bg)' }}>
-          <div style={{ width: '64px', height: '64px', borderRadius: '16px', background: 'rgba(99, 102, 241, 0.12)', border: '1px solid rgba(99, 102, 241, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
-            <ShieldCheck size={32} color="#818cf8" />
-          </div>
-          <h2 style={{ fontSize: '1.5rem', fontWeight: 800, marginBottom: '0.6rem' }}>
-            Signed In as Placement Authority
-          </h2>
-          <p className="text-muted" style={{ fontSize: '0.9rem', lineHeight: 1.6, marginBottom: '1.5rem' }}>
-            You are logged in as <strong>{user.email}</strong>. Company drives, candidate registers, and eligibility controls are managed inside the Teacher / Authority Portal.
-          </p>
-          <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
-            <button onClick={() => navigate('/placement/admin')} className="btn btn-primary" style={{ padding: '0.7rem 1.4rem', borderRadius: '8px', fontWeight: 700 }}>
-              Open Authority Portal
-            </button>
-            <button onClick={logout} className="btn btn-outline" style={{ padding: '0.7rem 1.2rem', borderRadius: '8px', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-              <LogOut size={15} /> Switch to Student
-            </button>
-          </div>
-        </div>
-      </div>
+      <GateCard
+        icon={ShieldCheck}
+        tone="brand"
+        title="You're signed in as a placement authority"
+        actions={
+          <>
+            <Button onClick={() => navigate('/placement/admin')}>
+              Open authority console <ArrowRight />
+            </Button>
+            <Button variant="outline" onClick={logout}>
+              <LogOut /> Switch to student
+            </Button>
+          </>
+        }
+      >
+        Signed in as <span className="font-medium text-foreground">{user.email}</span>. Drives,
+        candidate registers and eligibility controls live in the authority console.
+      </GateCard>
     );
   }
 
+  const profile = studentOverview?.profile;
+  const evaluations = studentOverview?.evaluations || [];
+  const visibleEvaluations = evaluations.filter((item) => {
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    const d = item.drive;
+    return (
+      d.company_name.toLowerCase().includes(q) ||
+      d.role_title.toLowerCase().includes(q) ||
+      (d.mandatory_skills || []).some((s) => s.toLowerCase().includes(q)) ||
+      (d.preferred_skills || []).some((s) => s.toLowerCase().includes(q))
+    );
+  });
+  const eligibleCount = evaluations.filter((e) => e.eligibility?.is_eligible).length;
+
   return (
-    <div className="placement-container animate-fade-in">
-      {toast && (
-        <div style={{
-          position: 'fixed', bottom: '24px', right: '24px', zIndex: 2000,
-          background: '#1e293b', border: '1px solid #6366f1', color: '#f8fafc',
-          padding: '0.85rem 1.25rem', borderRadius: '10px', boxShadow: '0 10px 25px rgba(0,0,0,0.4)',
-          fontWeight: 600, fontSize: '0.88rem'
-        }}>
-          {toast}
-        </div>
-      )}
+    <div className="animate-fade-up">
+      <PageHeader
+        eyebrow={<><GraduationCap className="size-4" /> Student placement</>}
+        title="Your placement hub"
+        description="Keep your profile verified, check eligibility against approved drives, apply, and track every round."
+        actions={
+          <Button variant="outline" onClick={loadData} disabled={loading}>
+            <RefreshCw className={cn(loading && 'animate-spin')} /> Refresh
+          </Button>
+        }
+      />
 
-      {/* Student Header Banner */}
-      <div className="placement-header">
-        <div>
-          <h1 className="placement-title">
-            <GraduationCap size={28} color="var(--primary-color, #6366f1)" />
-            Student Placement Portal
-          </h1>
-          <p className="placement-subtitle">
-            Verify & update your own skills, check eligibility against approved drives, apply, and track your application status.
-          </p>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <div className="tab-nav" style={{ flexWrap: 'wrap' }}>
-            <button
-              className={`tab-btn ${activeTab === 'drives' ? 'active' : ''}`}
-              onClick={() => setActiveTab('drives')}
-            >
-              <Briefcase size={16} /> Approved Drives ({studentOverview?.evaluations?.length || 0})
-            </button>
-            <button
-              className={`tab-btn ${activeTab === 'applications' ? 'active' : ''}`}
-              onClick={() => { setActiveTab('applications'); fetchApplications(); }}
-            >
-              <FileCheck size={16} /> My Applications ({applications.length})
-            </button>
-            <button
-              className={`tab-btn ${activeTab === 'simulator' ? 'active' : ''}`}
-              onClick={() => setActiveTab('simulator')}
-            >
-              <Sliders size={16} /> What-If Simulator
-            </button>
-          </div>
-          <button onClick={loadData} className="btn btn-outline" style={{ padding: '0.5rem', borderRadius: '8px' }} title="Refresh Data">
-            <RefreshCw size={16} />
-          </button>
-        </div>
-      </div>
+      {error && <Alert variant="destructive" className="mb-6">{error}</Alert>}
 
-      {error && (
-        <div style={{ background: 'rgba(244, 63, 94, 0.1)', border: '1px solid rgba(244, 63, 94, 0.3)', color: '#f43f5e', padding: '1rem', borderRadius: '8px', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <ShieldAlert size={20} />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {/* Student's Own Profile Card */}
-      {studentOverview?.profile && (
-        <div className="profile-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-          <div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary, #94a3b8)', fontWeight: 600 }}>MY VERIFIED STUDENT PROFILE</div>
-            <div style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-color, #f8fafc)' }}>
-              {studentOverview.profile.student_name}{' '}
-              <span style={{ fontSize: '0.85rem', color: 'var(--primary-color, #6366f1)', fontWeight: 500 }}>
-                ({studentOverview.profile.department})
-              </span>
-            </div>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary, #94a3b8)', marginTop: '0.2rem' }}>
-              CGPA: <strong style={{ color: '#10b981' }}>{studentOverview.profile.cgpa}</strong> | Account: <code>{user.email}</code>
-            </div>
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.65rem', flexWrap: 'wrap' }}>
-              <button onClick={handleOpenEditProfile} className="btn btn-outline" style={{ fontSize: '0.78rem', padding: '0.35rem 0.7rem', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                <Edit3 size={13} /> Edit My Profile & Skills
-              </button>
-              <button
-                onClick={handleSyncFromResume}
-                className="btn btn-outline"
-                style={{ fontSize: '0.78rem', padding: '0.35rem 0.7rem', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', borderColor: 'rgba(16,185,129,0.4)', color: '#10b981' }}
-                title={latestResumeAnalysis ? 'Import skills from your latest Resume Analysis' : 'Scan a resume on the Hub first'}
-              >
-                <Sparkles size={13} /> Sync Skills from My Resume
-              </button>
-            </div>
-          </div>
-          <div style={{ maxWidth: '580px' }}>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary, #94a3b8)', marginBottom: '0.3rem' }}>MY SKILLS</div>
-            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-              {Object.entries(studentOverview.profile.skills || {}).map(([skill, prof]) => (
-                <span key={skill} className="skill-tag matched">
-                  {skill} ({prof}%)
-                </span>
-              ))}
-            </div>
-            {studentOverview.profile.certifications?.length > 0 && (
-              <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginTop: '0.5rem' }}>
-                <strong>Certifications:</strong> {studentOverview.profile.certifications.join(', ')}
+      {/* Profile */}
+      {profile ? (
+        <Card className="mb-8 overflow-hidden">
+          <div className="grid gap-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+            <div className="flex gap-4">
+              <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-linear-to-br from-brand/80 to-brand text-lg font-semibold text-white">
+                {initials(profile.student_name)}
               </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 1: PLACEMENT DRIVES */}
-      {activeTab === 'drives' && (
-        <>
-          <form onSubmit={handleSearchSubmit} style={{ display: 'flex', gap: '0.75rem', marginBottom: '1.5rem' }}>
-            <div style={{ position: 'relative', flex: 1 }}>
-              <Search size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
-              <input
-                type="text"
-                placeholder="Search approved drives by company, role, or required skill..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                style={{
-                  width: '100%', padding: '0.65rem 1rem 0.65rem 2.5rem',
-                  background: 'var(--card-bg, #1e293b)', border: '1px solid var(--border-color, rgba(255,255,255,0.1))',
-                  borderRadius: '8px', color: 'var(--text-color, #fff)', outline: 'none'
-                }}
-              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="truncate text-lg font-semibold tracking-tight">{profile.student_name}</h2>
+                  <Badge variant="success" size="sm"><ShieldCheck /> Verified</Badge>
+                </div>
+                <div className="mt-0.5 text-sm text-muted-foreground">{profile.department}</div>
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted-foreground">
+                  <span>CGPA <span className="font-semibold text-foreground tabular-nums">{profile.cgpa}</span></span>
+                  <span className="truncate font-mono text-xs">{user.email}</span>
+                </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button variant="outline" size="sm" onClick={handleOpenEditProfile}>
+                    <Edit3 /> Edit profile
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleSyncFromResume}
+                    title={latestResumeAnalysis ? 'Import skills from your latest resume analysis' : 'Analyze a resume first'}
+                  >
+                    <Sparkles className="text-brand" /> Sync from resume
+                  </Button>
+                </div>
+              </div>
             </div>
-            <button type="submit" className="btn btn-primary" style={{ padding: '0.65rem 1.25rem', borderRadius: '8px' }}>
-              Search
-            </button>
+            <div className="min-w-0 lg:border-l lg:pl-6">
+              <div className="mb-2.5 text-xs font-medium text-muted-foreground">Skills & proficiency</div>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(profile.skills || {}).length > 0 ? (
+                  Object.entries(profile.skills).map(([skill, prof]) => (
+                    <span key={skill} className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs">
+                      {skill}
+                      <span className="font-mono text-[11px] text-muted-foreground">{prof}</span>
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-sm text-muted-foreground">No skills yet — edit your profile or sync from a resume.</span>
+                )}
+              </div>
+              {profile.certifications?.length > 0 && (
+                <>
+                  <div className="mt-4 mb-2 text-xs font-medium text-muted-foreground">Certifications</div>
+                  <div className="text-sm">{profile.certifications.join(' · ')}</div>
+                </>
+              )}
+            </div>
+          </div>
+        </Card>
+      ) : loading ? (
+        <Skeleton className="mb-8 h-40 rounded-xl" />
+      ) : null}
+
+      <Tabs value={activeTab} onValueChange={(v) => { setActiveTab(v); if (v === 'applications') fetchApplications(); }}>
+        <TabsList variant="underline" className="mb-6">
+          <TabsTrigger value="drives"><Briefcase /> Drives <TabCount>{evaluations.length}</TabCount></TabsTrigger>
+          <TabsTrigger value="applications"><FileCheck /> Applications <TabCount>{applications.length}</TabCount></TabsTrigger>
+          <TabsTrigger value="simulator"><Sliders /> What-if simulator</TabsTrigger>
+        </TabsList>
+
+        {/* Drives */}
+        <TabsContent value="drives">
+          <form onSubmit={handleSearchSubmit} className="mb-6 flex gap-2">
+            <Input
+              icon={Search}
+              aria-label="Search drives"
+              placeholder="Search by company, role or skill…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="h-10"
+            />
+            <Button type="submit" variant="outline" className="h-10">Search</Button>
           </form>
 
-          {loading ? (
-            <div style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>
-              <RefreshCw size={24} className="spin" style={{ animation: 'spin 1s linear infinite' }} />
-              <p style={{ marginTop: '0.5rem' }}>Checking your eligibility & readiness across drives...</p>
+          {evaluations.length > 0 && (
+            <p className="mb-4 text-sm text-muted-foreground">
+              You&apos;re eligible for <span className="font-medium text-foreground">{eligibleCount}</span> of {evaluations.length} approved drives.
+            </p>
+          )}
+
+          {loading && !studentOverview ? (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {[0, 1, 2].map((i) => <Skeleton key={i} className="h-80 rounded-xl" />)}
             </div>
+          ) : visibleEvaluations.length === 0 ? (
+            <EmptyState
+              icon={Briefcase}
+              title={searchQuery ? 'No drives match your search' : 'No approved drives yet'}
+              description={searchQuery ? 'Try a different company, role or skill.' : 'New campus drives will appear here once the placement cell approves them.'}
+            />
           ) : (
-            <div className="drives-grid">
-              {studentOverview?.evaluations?.filter((item) => {
-                if (!searchQuery.trim()) return true;
-                const q = searchQuery.toLowerCase();
-                const d = item.drive;
-                return (
-                  d.company_name.toLowerCase().includes(q) ||
-                  d.role_title.toLowerCase().includes(q) ||
-                  (d.mandatory_skills || []).some((s) => s.toLowerCase().includes(q)) ||
-                  (d.preferred_skills || []).some((s) => s.toLowerCase().includes(q))
-                );
-              }).map((item) => {
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {visibleEvaluations.map((item) => {
                 const { drive, eligibility, readiness, application } = item;
                 const isEligible = eligibility?.is_eligible;
-                const appBadge = application ? statusBadgeColor(application.status) : null;
-
+                const r = readiness?.readiness_score || 0;
                 return (
-                  <div key={drive.id} className="drive-card">
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem', gap: '0.5rem' }}>
-                        <div>
-                          <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-color, #f8fafc)' }}>
-                            {drive.company_name}
-                          </h3>
-                          <div style={{ fontSize: '0.85rem', color: 'var(--primary-color, #6366f1)', fontWeight: 600 }}>
-                            {drive.role_title}
+                  <Card key={drive.id} className="flex flex-col transition-shadow hover:shadow-md">
+                    <div className="flex flex-1 flex-col p-5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-muted/50 text-sm font-semibold">
+                            {initials(drive.company_name)}
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="truncate font-semibold">{drive.company_name}</h3>
+                            <div className="truncate text-[13px] text-muted-foreground">{drive.role_title}</div>
                           </div>
                         </div>
-                        <span className={isEligible ? 'badge-eligible' : 'badge-ineligible'}>
-                          {isEligible ? <CheckCircle size={14} /> : <XCircle size={14} />}
-                          {isEligible ? 'ELIGIBLE' : 'INELIGIBLE'}
-                        </span>
+                        <Badge variant={isEligible ? 'success' : 'destructive'}>
+                          {isEligible ? <CheckCircle2 /> : <XCircle />}
+                          {isEligible ? 'Eligible' : 'Not eligible'}
+                        </Badge>
                       </div>
 
-                      <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary, #94a3b8)', marginBottom: '1rem', lineHeight: '1.4' }}>
-                        {drive.description}
-                      </p>
+                      {drive.description && (
+                        <p className="mt-4 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">{drive.description}</p>
+                      )}
 
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary, #94a3b8)', marginBottom: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
-                        <div>Min CGPA: <strong>{drive.min_cgpa}</strong> {drive.package_lpa ? `| Package: ${drive.package_lpa} LPA` : ''}</div>
-                        <div>Departments: <strong>{(drive.eligibility_departments || []).join(', ')}</strong></div>
-                      </div>
+                      <MetaList
+                        className="mt-4"
+                        items={[
+                          { label: 'Min CGPA', value: drive.min_cgpa, icon: GraduationCap },
+                          drive.package_lpa ? { label: 'Package', value: `${drive.package_lpa} LPA`, icon: IndianRupee } : null,
+                          { label: 'Departments', value: (drive.eligibility_departments || []).join(', ') || 'All', icon: Building2, full: true },
+                        ]}
+                      />
 
-                      <div style={{ marginBottom: '1rem' }}>
-                        <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary, #94a3b8)', marginBottom: '0.3rem' }}>
-                          MANDATORY SKILLS
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                      <div className="mt-4">
+                        <div className="mb-2 text-xs text-muted-foreground">Required skills</div>
+                        <div className="flex flex-wrap gap-1.5">
                           {(drive.mandatory_skills || []).map((skill) => {
                             const isMatched = readiness?.matched_skills?.some((m) => m.name.toLowerCase() === skill.toLowerCase());
                             return (
-                              <span key={skill} className={`skill-tag ${isMatched ? 'matched' : 'missing'}`}>
-                                {isMatched ? '✓' : '✗'} {skill}
-                              </span>
+                              <Badge key={skill} variant={isMatched ? 'success' : 'outline'} className={cn(!isMatched && 'text-muted-foreground')}>
+                                {isMatched ? <Check /> : <X />} {skill}
+                              </Badge>
                             );
                           })}
                         </div>
                       </div>
 
                       {!isEligible && eligibility?.gap_reasons?.length > 0 && (
-                        <div style={{ background: 'rgba(244, 63, 94, 0.08)', border: '1px solid rgba(244, 63, 94, 0.2)', padding: '0.5rem 0.75rem', borderRadius: '6px', marginBottom: '1rem', fontSize: '0.75rem', color: '#fb7185' }}>
-                          <strong>Eligibility Gap:</strong>
-                          <ul style={{ margin: '0.2rem 0 0 1rem', padding: 0 }}>
-                            {eligibility.gap_reasons.map((reason, idx) => (
-                              <li key={idx}>{reason}</li>
-                            ))}
-                          </ul>
-                        </div>
+                        <ul className="mt-4 grid gap-1 rounded-lg bg-destructive/[0.06] px-3 py-2.5 text-xs text-destructive">
+                          {eligibility.gap_reasons.map((reason, idx) => (
+                            <li key={idx} className="flex gap-1.5"><span aria-hidden>•</span>{reason}</li>
+                          ))}
+                        </ul>
                       )}
 
-                      <div style={{ marginTop: '0.5rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', fontWeight: 600 }}>
-                          <span style={{ color: 'var(--text-secondary, #94a3b8)' }}>My Readiness</span>
-                          <span style={{ color: readiness?.readiness_score >= 70 ? '#10b981' : '#f59e0b' }}>
-                            {readiness?.readiness_score}% Match
-                          </span>
+                      <div className="mt-auto pt-5">
+                        <div className="mb-2 flex items-center justify-between text-xs">
+                          <span className="text-muted-foreground">Readiness</span>
+                          <span className="font-mono font-medium tabular-nums">{r}%</span>
                         </div>
-                        <div className="readiness-bar-bg">
-                          <div
-                            className="readiness-bar-fill"
-                            style={{
-                              width: `${readiness?.readiness_score || 0}%`,
-                              background: readiness?.readiness_score >= 70 ? 'linear-gradient(90deg, #6366f1, #10b981)' : 'linear-gradient(90deg, #f59e0b, #ef4444)'
-                            }}
-                          />
-                        </div>
+                        <Progress value={r} tone={r >= 70 ? 'success' : 'warning'} label="Readiness" />
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1.25rem' }}>
-                      <button
-                        onClick={() => handleViewDriveDetails(drive.id)}
-                        className="btn btn-outline"
-                        style={{ flex: 1, padding: '0.5rem', borderRadius: '8px', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem' }}
-                      >
-                        <Sparkles size={14} /> Prep Plan
-                      </button>
-                      {application ? (
-                        <span style={{
-                          padding: '0.5rem 0.85rem', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700,
-                          background: appBadge.bg, color: appBadge.color, display: 'inline-flex', alignItems: 'center', gap: '0.3rem'
-                        }}>
-                          <FileCheck size={14} /> {application.status}
-                        </span>
-                      ) : (
-                        <button
-                          onClick={() => handleApplyToDrive(drive.id)}
-                          disabled={!isEligible}
-                          className="btn btn-primary"
-                          style={{
-                            padding: '0.5rem 0.9rem', borderRadius: '8px', fontSize: '0.82rem',
-                            display: 'inline-flex', alignItems: 'center', gap: '0.35rem',
-                            opacity: isEligible ? 1 : 0.45, cursor: isEligible ? 'pointer' : 'not-allowed'
-                          }}
-                          title={isEligible ? 'Submit application to this drive' : 'Meet eligibility criteria to apply'}
-                        >
-                          <Send size={14} /> Apply
-                        </button>
-                      )}
+                    <div className="flex items-center gap-2 border-t px-5 py-3">
+                      <Button variant="ghost" size="sm" onClick={() => handleViewDriveDetails(drive.id)}>
+                        <Sparkles /> Prep plan
+                      </Button>
+                      <div className="ml-auto">
+                        {application ? (
+                          <Badge variant={statusVariant(application.status)} size="lg">
+                            <FileCheck /> {humanize(application.status)}
+                          </Badge>
+                        ) : (
+                          <Button
+                            size="sm"
+                            onClick={() => handleApplyToDrive(drive.id)}
+                            disabled={!isEligible}
+                            title={isEligible ? 'Submit your application' : 'Meet the eligibility criteria to apply'}
+                          >
+                            <Send /> Apply
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  </Card>
                 );
               })}
             </div>
           )}
-        </>
-      )}
+        </TabsContent>
 
-      {/* TAB 2: MY APPLICATIONS */}
-      {activeTab === 'applications' && (
-        <div>
-          <h3 style={{ color: '#f8fafc', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <FileCheck size={20} color="#6366f1" /> My Placement Applications & Round Status
-          </h3>
+        {/* Applications */}
+        <TabsContent value="applications">
           {appsLoading ? (
-            <div style={{ textAlign: 'center', padding: '2rem' }}>Loading your applications...</div>
-          ) : applications.length === 0 ? (
-            <div className="profile-card" style={{ textAlign: 'center', padding: '2.5rem' }}>
-              <p style={{ color: '#94a3b8', marginBottom: '1rem' }}>You have not applied to any placement drives yet.</p>
-              <button onClick={() => setActiveTab('drives')} className="btn btn-primary">Browse Eligible Drives</button>
+            <div className="grid gap-3">
+              {[0, 1].map((i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
             </div>
+          ) : applications.length === 0 ? (
+            <EmptyState
+              icon={FileCheck}
+              title="No applications yet"
+              description="Apply to an eligible drive and you'll be able to track every hiring round here."
+              action={<Button onClick={() => setActiveTab('drives')}>Browse drives</Button>}
+            />
           ) : (
-            <div style={{ display: 'grid', gap: '1rem' }}>
-              {applications.map((app) => {
-                const badge = statusBadgeColor(app.status);
-                const stages = ['APPLIED', 'SHORTLISTED', 'ONLINE_TEST', 'INTERVIEW', 'SELECTED'];
-                const activeIdx = stages.indexOf(app.status);
-                return (
-                  <div key={app.id} className="profile-card" style={{ marginBottom: 0 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-                      <div>
-                        <h4 style={{ margin: 0, fontSize: '1.1rem', color: '#f8fafc' }}>
-                          {app.drive_details?.company_name || `Drive #${app.drive_id}`} — {app.drive_details?.role_title || ''}
-                        </h4>
-                        <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.2rem' }}>
-                          Applied on: {new Date(app.applied_at).toLocaleDateString()} {app.notes ? `| Note: ${app.notes}` : ''}
-                        </div>
+            <div className="grid gap-3">
+              {applications.map((app) => (
+                <Card key={app.id} className="p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="font-semibold">
+                        {app.drive_details?.company_name || `Drive #${app.drive_id}`}
+                        {app.drive_details?.role_title && (
+                          <span className="font-normal text-muted-foreground"> · {app.drive_details.role_title}</span>
+                        )}
+                      </h3>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+                        <span className="flex items-center gap-1"><CalendarDays className="size-3.5" /> Applied {formatDate(app.applied_at)}</span>
+                        {app.notes && <span>Note: {app.notes}</span>}
                       </div>
-                      <span style={{ padding: '0.35rem 0.85rem', borderRadius: '20px', fontSize: '0.78rem', fontWeight: 700, background: badge.bg, color: badge.color }}>
-                        {app.status}
-                      </span>
                     </div>
-                    {app.status !== 'REJECTED' && (
-                      <div style={{ display: 'flex', gap: '0.4rem', marginTop: '1rem', flexWrap: 'wrap' }}>
-                        {stages.map((st, idx) => (
-                          <div key={st} style={{
-                            flex: 1, minWidth: '90px', textAlign: 'center', padding: '0.35rem', borderRadius: '6px', fontSize: '0.7rem', fontWeight: 700,
-                            background: idx <= activeIdx ? 'rgba(99, 102, 241, 0.22)' : 'rgba(255,255,255,0.04)',
-                            color: idx <= activeIdx ? '#a5b4fc' : '#64748b',
-                            border: idx === activeIdx ? '1px solid #6366f1' : '1px solid rgba(255,255,255,0.06)'
-                          }}>
-                            {st.replace('_', ' ')}
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    <Badge variant={statusVariant(app.status)} size="lg">{humanize(app.status)}</Badge>
                   </div>
-                );
-              })}
+                  {app.status !== 'REJECTED' && <StageTracker status={app.status} />}
+                </Card>
+              ))}
             </div>
           )}
-        </div>
-      )}
+        </TabsContent>
 
-      {/* TAB 3: WHAT-IF ELIGIBILITY SIMULATOR */}
-      {activeTab === 'simulator' && (
-        <div>
-          <div className="profile-card">
-            <h3 style={{ margin: '0 0 0.5rem 0', color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Sliders size={20} color="#6366f1" /> Personal "What-If" Eligibility Simulator
-            </h3>
-            <p style={{ margin: '0 0 1.25rem 0', fontSize: '0.85rem', color: '#94a3b8' }}>
-              Test how raising your CGPA or learning new skills unlocks additional company drives without modifying your saved profile.
-            </p>
-            <form onSubmit={handleRunSimulator} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', alignItems: 'end' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.35rem' }}>Hypothetical CGPA</label>
-                <input
-                  type="number" step="0.1" min="0" max="10"
-                  value={simCgpa} onChange={(e) => setSimCgpa(e.target.value)}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.35rem' }}>Department</label>
-                <input
-                  type="text" value={simDepartment} onChange={(e) => setSimDepartment(e.target.value)}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.35rem' }}>New Skills to Add (comma-separated)</label>
-                <input
-                  type="text" value={simAddedSkills} onChange={(e) => setSimAddedSkills(e.target.value)}
-                  placeholder="e.g. Docker, Python, Machine Learning"
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
-                />
-              </div>
-              <button type="submit" className="btn btn-primary" disabled={simLoading} style={{ padding: '0.65rem 1.2rem', borderRadius: '8px' }}>
-                {simLoading ? 'Simulating...' : 'Run Simulation'}
-              </button>
-            </form>
-          </div>
+        {/* Simulator */}
+        <TabsContent value="simulator" className="grid gap-6">
+          <Card>
+            <CardHeader>
+              <CardTitle><Sliders /> What-if eligibility simulator</CardTitle>
+              <CardDescription>
+                See which drives unlock if you raise your CGPA or learn new skills — your saved profile isn&apos;t changed.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleRunSimulator} className="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[140px_1fr_1.4fr_auto]">
+                <Field label="CGPA" htmlFor="sim-cgpa">
+                  <Input id="sim-cgpa" type="number" step="0.1" min="0" max="10" value={simCgpa} onChange={(e) => setSimCgpa(e.target.value)} />
+                </Field>
+                <Field label="Department" htmlFor="sim-dept">
+                  <Input id="sim-dept" value={simDepartment} onChange={(e) => setSimDepartment(e.target.value)} />
+                </Field>
+                <Field label="Skills to add" htmlFor="sim-skills">
+                  <Input
+                    id="sim-skills"
+                    value={simAddedSkills}
+                    onChange={(e) => setSimAddedSkills(e.target.value)}
+                    placeholder="e.g. Docker, Python, Machine Learning"
+                  />
+                </Field>
+                <Button type="submit" disabled={simLoading}>
+                  {simLoading ? <Spinner /> : <Sliders />} {simLoading ? 'Simulating…' : 'Run simulation'}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
 
           {simResult && (
-            <div className="profile-card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                <h4 style={{ margin: 0, color: '#f8fafc' }}>Simulation Impact</h4>
-                <span style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', padding: '0.3rem 0.75rem', borderRadius: '20px', fontSize: '0.8rem', fontWeight: 700 }}>
-                  +{simResult.newly_unlocked_count} Newly Unlocked Drive(s)
-                </span>
-              </div>
-              <div style={{ display: 'grid', gap: '0.75rem' }}>
+            <div className="animate-fade-up">
+              <SectionHeading
+                title="Simulation impact"
+                actions={
+                  <Badge variant="success" size="lg">
+                    <Unlock /> {simResult.newly_unlocked_count} newly unlocked
+                  </Badge>
+                }
+              />
+              <Card className="divide-y overflow-hidden">
                 {simResult.simulations.map((s) => (
-                  <div key={s.drive_id} style={{
-                    padding: '0.85rem 1rem', borderRadius: '8px',
-                    background: s.newly_unlocked ? 'rgba(16, 185, 129, 0.08)' : 'rgba(0,0,0,0.2)',
-                    border: s.newly_unlocked ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(255,255,255,0.06)',
-                    display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem'
-                  }}>
-                    <div>
-                      <strong style={{ color: '#f8fafc' }}>{s.company_name}</strong> — <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>{s.role_title}</span>
-                      {s.newly_unlocked && (
-                        <span style={{ marginLeft: '0.5rem', fontSize: '0.72rem', background: '#10b981', color: '#022c22', padding: '0.15rem 0.45rem', borderRadius: '4px', fontWeight: 800 }}>
-                          UNLOCKED!
-                        </span>
-                      )}
+                  <div
+                    key={s.drive_id}
+                    className={cn('flex flex-wrap items-center justify-between gap-3 px-5 py-4', s.newly_unlocked && 'bg-success/[0.05]')}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{s.company_name}</span>
+                        <span className="text-sm text-muted-foreground">{s.role_title}</span>
+                        {s.newly_unlocked && <Badge variant="success" size="sm"><Unlock /> Unlocked</Badge>}
+                      </div>
                       {s.remaining_gaps?.length > 0 && (
-                        <div style={{ fontSize: '0.75rem', color: '#fb7185', marginTop: '0.2rem' }}>Remaining: {s.remaining_gaps.join(' | ')}</div>
+                        <div className="mt-1 text-xs text-destructive">Still missing: {s.remaining_gaps.join(' · ')}</div>
                       )}
                     </div>
-                    <div style={{ fontSize: '0.85rem', textAlign: 'right' }}>
-                      <div>Readiness: <strong>{s.current_readiness}%</strong> → <strong style={{ color: '#10b981' }}>{s.simulated_readiness}%</strong></div>
-                      <div style={{ fontSize: '0.75rem', color: s.simulated_eligible ? '#10b981' : '#f59e0b' }}>
-                        {s.simulated_eligible ? 'Eligible under simulation' : 'Still ineligible'}
+                    <div className="text-right">
+                      <div className="flex items-center justify-end gap-2 font-mono text-sm tabular-nums">
+                        <span className="text-muted-foreground">{s.current_readiness}%</span>
+                        <ArrowRight className="size-3.5 text-muted-foreground" />
+                        <span className="font-semibold text-success">{s.simulated_readiness}%</span>
+                      </div>
+                      <div className={cn('mt-0.5 text-xs', s.simulated_eligible ? 'text-success' : 'text-warning')}>
+                        {s.simulated_eligible ? 'Eligible under simulation' : 'Still not eligible'}
                       </div>
                     </div>
                   </div>
                 ))}
-              </div>
+              </Card>
             </div>
           )}
-        </div>
-      )}
+        </TabsContent>
+      </Tabs>
 
-      {/* MODAL: EDIT STUDENT'S OWN PROFILE */}
-      {isEditProfileOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(5px)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '1rem' }}>
-          <div style={{ background: 'var(--card-bg, #1e293b)', border: '1px solid var(--border-color, rgba(255,255,255,0.1))', borderRadius: '16px', maxWidth: '540px', width: '100%', padding: '1.75rem' }} className="animate-fade-in">
-            <h3 style={{ margin: '0 0 1rem 0', color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <Edit3 size={18} color="#6366f1" /> Update My Student Profile
-            </h3>
-            <form onSubmit={handleSaveProfile} style={{ display: 'grid', gap: '0.9rem' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.25rem' }}>Full Name</label>
-                <input
-                  type="text" required value={profileForm.student_name}
-                  onChange={(e) => setProfileForm({ ...profileForm, student_name: e.target.value })}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
-                />
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.25rem' }}>Department</label>
-                  <input
-                    type="text" required value={profileForm.department}
-                    onChange={(e) => setProfileForm({ ...profileForm, department: e.target.value })}
-                    style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.25rem' }}>CGPA</label>
-                  <input
-                    type="number" step="0.01" min="0" max="10" required value={profileForm.cgpa}
-                    onChange={(e) => setProfileForm({ ...profileForm, cgpa: e.target.value })}
-                    style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
-                  />
-                </div>
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.25rem' }}>
-                  My Skills & Proficiency (format: <code>Java:85, SQL:80, Docker:75</code>)
-                </label>
-                <textarea
-                  rows={3} value={profileForm.skillsText}
-                  onChange={(e) => setProfileForm({ ...profileForm, skillsText: e.target.value })}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: '#94a3b8', marginBottom: '0.25rem' }}>My Certifications (comma-separated)</label>
-                <input
-                  type="text" value={profileForm.certificationsText}
-                  onChange={(e) => setProfileForm({ ...profileForm, certificationsText: e.target.value })}
-                  style={{ width: '100%', padding: '0.6rem', borderRadius: '8px', background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff' }}
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', marginTop: '0.5rem' }}>
-                <button type="button" onClick={() => setIsEditProfileOpen(false)} className="btn btn-outline">Cancel</button>
-                <button type="submit" disabled={profileSaving} className="btn btn-primary">
-                  {profileSaving ? 'Saving...' : 'Save & Recalculate'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* DETAIL MODAL FOR GAP ANALYSIS & FULL PREPARATION PLAN */}
-      {selectedDriveEval && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(5px)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '1rem' }}>
-          <div style={{ background: 'var(--card-bg, #1e293b)', border: '1px solid var(--border-color, rgba(255,255,255,0.1))', borderRadius: '16px', maxWidth: '780px', width: '100%', maxHeight: '90vh', overflowY: 'auto', padding: '1.75rem' }} className="animate-fade-in">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem' }}>
-              <div>
-                <span className={selectedDriveEval.eligibility.is_eligible ? 'badge-eligible' : 'badge-ineligible'}>
-                  {selectedDriveEval.eligibility.is_eligible ? 'ELIGIBLE' : 'INELIGIBLE'}
-                </span>
-                <h2 style={{ margin: '0.5rem 0 0 0', color: '#f8fafc', fontSize: '1.4rem' }}>
-                  {selectedDriveEval.drive.company_name} — {selectedDriveEval.drive.role_title}
-                </h2>
-                <div style={{ color: '#6366f1', fontSize: '0.9rem', fontWeight: 600, marginTop: '0.2rem' }}>
-                  Readiness Score: {selectedDriveEval.readiness.readiness_score}% Match
-                </div>
-              </div>
-              <button onClick={() => setSelectedDriveEval(null)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '1.5rem', cursor: 'pointer' }}>×</button>
+      {/* Edit profile */}
+      <Dialog open={isEditProfileOpen} onOpenChange={setIsEditProfileOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Edit your profile</DialogTitle>
+            <DialogDescription>Changes are saved to your record and eligibility is recalculated immediately.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveProfile} className="grid gap-4">
+            <Field label="Full name" htmlFor="pf-name">
+              <Input id="pf-name" required value={profileForm.student_name} onChange={(e) => setProfileForm({ ...profileForm, student_name: e.target.value })} />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
+              <Field label="Department" htmlFor="pf-dept">
+                <Input id="pf-dept" required value={profileForm.department} onChange={(e) => setProfileForm({ ...profileForm, department: e.target.value })} />
+              </Field>
+              <Field label="CGPA" htmlFor="pf-cgpa">
+                <Input id="pf-cgpa" type="number" step="0.01" min="0" max="10" required value={profileForm.cgpa} onChange={(e) => setProfileForm({ ...profileForm, cgpa: e.target.value })} />
+              </Field>
             </div>
+            <Field
+              label="Skills & proficiency"
+              htmlFor="pf-skills"
+              hint={<>Comma separated, as <code className="rounded bg-muted px-1 py-0.5 text-[11px]">Skill:score</code> — e.g. Java:85, SQL:80, Docker:75</>}
+            >
+              <Textarea id="pf-skills" rows={3} className="font-mono text-[13px]" value={profileForm.skillsText} onChange={(e) => setProfileForm({ ...profileForm, skillsText: e.target.value })} />
+            </Field>
+            <Field label="Certifications" htmlFor="pf-certs" hint="Comma separated">
+              <Input id="pf-certs" value={profileForm.certificationsText} onChange={(e) => setProfileForm({ ...profileForm, certificationsText: e.target.value })} />
+            </Field>
+            <DialogFooter className="mt-2">
+              <Button type="button" variant="outline" onClick={() => setIsEditProfileOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={profileSaving}>
+                {profileSaving && <Spinner />} {profileSaving ? 'Saving…' : 'Save & recalculate'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
-            <div style={{ background: 'rgba(0,0,0,0.2)', padding: '1rem', borderRadius: '10px', marginBottom: '1.25rem' }}>
-              <h4 style={{ margin: '0 0 0.5rem 0', color: '#f8fafc', fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <Award size={18} color="#6366f1" /> Skill & Eligibility Gap Analysis
-              </h4>
-              <div style={{ fontSize: '0.85rem', color: '#94a3b8' }}>
-                <div>Mandatory Skills Matched: <strong style={{ color: '#10b981' }}>{selectedDriveEval.readiness.matched_skills.filter((s) => s.type === 'mandatory').length} / {selectedDriveEval.drive.mandatory_skills.length}</strong></div>
+      {/* Prep plan */}
+      <Dialog open={!!selectedDriveEval} onOpenChange={(open) => !open && setSelectedDriveEval(null)}>
+        <DialogContent className="max-w-2xl gap-6">
+          {selectedDriveEval && (
+            <>
+              <DialogHeader>
+                <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <Badge variant={selectedDriveEval.eligibility.is_eligible ? 'success' : 'destructive'}>
+                    {selectedDriveEval.eligibility.is_eligible ? 'Eligible' : 'Not eligible'}
+                  </Badge>
+                  <Badge variant="muted">{selectedDriveEval.readiness.readiness_score}% ready</Badge>
+                </div>
+                <DialogTitle className="text-xl">
+                  {selectedDriveEval.drive.company_name}
+                  <span className="font-normal text-muted-foreground"> · {selectedDriveEval.drive.role_title}</span>
+                </DialogTitle>
+                <DialogDescription>Your personalised gap analysis and preparation plan for this drive.</DialogDescription>
+              </DialogHeader>
+
+              <div className="grid gap-3 rounded-xl border bg-muted/30 p-4 text-sm">
+                <div className="flex items-center gap-2 font-medium"><Award className="size-4 text-muted-foreground" /> Gap analysis</div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Mandatory skills matched</span>
+                  <span className="font-mono font-medium tabular-nums">
+                    {selectedDriveEval.readiness.matched_skills.filter((s) => s.type === 'mandatory').length} / {selectedDriveEval.drive.mandatory_skills.length}
+                  </span>
+                </div>
                 {selectedDriveEval.readiness.missing_mandatory_skills.length > 0 && (
-                  <div style={{ color: '#fb7185', marginTop: '0.3rem' }}>
-                    Missing Mandatory Skills: <strong>{selectedDriveEval.readiness.missing_mandatory_skills.join(', ')}</strong>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="mr-1 text-xs text-muted-foreground">Missing (required)</span>
+                    {selectedDriveEval.readiness.missing_mandatory_skills.map((s) => <Badge key={s} variant="destructive">{s}</Badge>)}
                   </div>
                 )}
                 {selectedDriveEval.readiness.missing_preferred_skills.length > 0 && (
-                  <div style={{ color: '#fbbf24', marginTop: '0.3rem' }}>
-                    Missing Preferred Skills: <strong>{selectedDriveEval.readiness.missing_preferred_skills.join(', ')}</strong>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="mr-1 text-xs text-muted-foreground">Missing (preferred)</span>
+                    {selectedDriveEval.readiness.missing_preferred_skills.map((s) => <Badge key={s} variant="warning">{s}</Badge>)}
                   </div>
                 )}
               </div>
-            </div>
 
-            <div style={{ marginBottom: '1.25rem' }}>
-              <h4 style={{ margin: '0 0 0.75rem 0', color: '#f8fafc', fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                <BookOpen size={18} color="#10b981" /> Recommended Preparation Roadmap
-              </h4>
-              {selectedDriveEval.preparation_plan?.recommended_steps?.map((step) => (
-                <div key={step.step} className="prep-step-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
-                    <strong style={{ color: '#818cf8', fontSize: '0.9rem' }}>Step {step.step}: {step.title}</strong>
-                    <span style={{ fontSize: '0.7rem', background: 'rgba(99, 102, 241, 0.2)', color: '#a5b4fc', padding: '0.2rem 0.5rem', borderRadius: '4px' }}>
-                      {step.priority} ({step.target_days} Days)
-                    </span>
+              {selectedDriveEval.preparation_plan?.recommended_steps?.length > 0 && (
+                <div>
+                  <div className="mb-3 flex items-center gap-2 text-sm font-medium"><BookOpen className="size-4 text-muted-foreground" /> Preparation roadmap</div>
+                  <ol className="relative grid gap-4 border-l pl-6">
+                    {selectedDriveEval.preparation_plan.recommended_steps.map((step) => (
+                      <li key={step.step} className="relative">
+                        <span className="absolute top-0 -left-[33px] flex size-5 items-center justify-center rounded-full border bg-card font-mono text-[10px] font-medium">
+                          {step.step}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium">{step.title}</span>
+                          <Badge variant="muted" size="sm">{step.priority} · {step.target_days} days</Badge>
+                        </div>
+                        <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{step.description}</p>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+
+              {selectedDriveEval.preparation_plan?.recommended_projects?.length > 0 && (
+                <div>
+                  <div className="mb-3 flex items-center gap-2 text-sm font-medium"><Layers className="size-4 text-muted-foreground" /> Suggested mini-projects</div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {selectedDriveEval.preparation_plan.recommended_projects.map((proj, i) => (
+                      <div key={i} className="rounded-lg border p-3.5">
+                        <div className="text-sm font-medium">{proj.title}</div>
+                        <Badge variant="info" size="sm" className="mt-1">{proj.skill}</Badge>
+                        <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{proj.description}</p>
+                      </div>
+                    ))}
                   </div>
-                  <p style={{ margin: 0, fontSize: '0.82rem', color: '#94a3b8' }}>{step.description}</p>
                 </div>
-              ))}
-            </div>
+              )}
 
-            {selectedDriveEval.preparation_plan?.recommended_projects?.length > 0 && (
-              <div style={{ marginBottom: '1.25rem' }}>
-                <h4 style={{ margin: '0 0 0.75rem 0', color: '#f8fafc', fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <Layers size={17} color="#38bdf8" /> Recommended Mini-Projects
-                </h4>
-                <div style={{ display: 'grid', gap: '0.6rem' }}>
-                  {selectedDriveEval.preparation_plan.recommended_projects.map((proj, i) => (
-                    <div key={i} style={{ padding: '0.75rem', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.2)' }}>
-                      <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#38bdf8' }}>{proj.title} ({proj.skill})</div>
-                      <div style={{ fontSize: '0.8rem', color: '#cbd5e1', marginTop: '0.2rem' }}>{proj.description}</div>
-                    </div>
-                  ))}
+              {selectedDriveEval.preparation_plan?.learning_resources?.length > 0 && (
+                <div>
+                  <div className="mb-3 flex items-center gap-2 text-sm font-medium"><ExternalLink className="size-4 text-muted-foreground" /> Learning resources</div>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedDriveEval.preparation_plan.learning_resources.map((res, i) => (
+                      <Button key={i} asChild variant="outline" size="sm">
+                        <a href={res.url} target="_blank" rel="noreferrer">
+                          {res.title} <ExternalLink className="size-3 text-muted-foreground" />
+                        </a>
+                      </Button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {selectedDriveEval.preparation_plan?.learning_resources?.length > 0 && (
-              <div>
-                <h4 style={{ margin: '0 0 0.6rem 0', color: '#f8fafc', fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <ExternalLink size={16} color="#f59e0b" /> Curated Learning Resources
-                </h4>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  {selectedDriveEval.preparation_plan.learning_resources.map((res, i) => (
-                    <a
-                      key={i} href={res.url} target="_blank" rel="noreferrer"
-                      style={{
-                        padding: '0.45rem 0.75rem', borderRadius: '6px', fontSize: '0.78rem',
-                        background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)',
-                        color: '#fbbf24', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.35rem'
-                      }}
-                    >
-                      {res.title} <ExternalLink size={12} />
-                    </a>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div style={{ textAlign: 'right', marginTop: '1.5rem' }}>
-              <button onClick={() => setSelectedDriveEval(null)} className="btn btn-primary" style={{ padding: '0.5rem 1.25rem', borderRadius: '8px' }}>
-                Close Plan
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+              <DialogFooter>
+                <Button onClick={() => setSelectedDriveEval(null)}>Done</Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

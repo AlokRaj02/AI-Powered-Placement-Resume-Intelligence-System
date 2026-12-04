@@ -6,7 +6,7 @@ AI Resume Analyzer is a semantic applicant tracking evaluation engine and campus
 
 ## 🛠️ Tech Stack
 
-* **Frontend**: React (v19), Vite, Vanilla CSS, Lucide Icons, html2pdf.js (for exporting results)
+* **Frontend**: React (v19), Vite, Tailwind CSS v4 with shadcn/ui-style components on Radix UI primitives, Lucide Icons, Sonner (toasts), html2pdf.js (for exporting results)
 * **Backend**: Python 3, Django 6, Django REST Framework, `django-cors-headers`
 * **Databases**:
   * **MongoDB Atlas (`pymongo`)**: `users`, `admins`, and `analyses` collections (full compatibility with existing Atlas data & `bcrypt` hashes)

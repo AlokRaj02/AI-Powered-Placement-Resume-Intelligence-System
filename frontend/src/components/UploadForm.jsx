@@ -1,10 +1,36 @@
 import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { UploadCloud, FileText, Briefcase, Loader2, Sparkles, Target, Award, Shield } from 'lucide-react';
+import {
+  ArrowRight, Briefcase, CheckCircle2, FileText, Lock, ScanSearch, ShieldCheck, Sparkles,
+  Target, UploadCloud, Wand2, X,
+} from 'lucide-react';
 import axios from 'axios';
-import ParticleNetwork from './animations/ParticleNetwork';
-import GridBackground from './animations/GridBackground';
-import { useTheme } from '../context/ThemeContext';
+import { Button } from './ui/button';
+import { Badge } from './ui/badge';
+import { Textarea } from './ui/input';
+import { Alert, Spinner } from './ui/feedback';
+import { IconTile } from './ui/page';
+import { cn } from '@/lib/utils';
+
+const FEATURES = [
+  {
+    icon: Target,
+    title: 'Semantic match engine',
+    body: 'Scores skill alignment and domain context — not just keyword overlap — so you see how a recruiter would actually read your resume.',
+  },
+  {
+    icon: Wand2,
+    title: 'Interactive optimizer',
+    body: 'Edit your resume side by side with the gap analysis, generate tailored bullet points, and re-score in seconds.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'ATS-ready guidance',
+    body: 'Flags missing competencies, structure and formatting issues that commonly block resumes from reaching a human reviewer.',
+  },
+];
+
+const STEPS = ['Upload your resume', 'Paste the job description', 'Get a scored, actionable report'];
 
 const UploadForm = () => {
   const [file, setFile] = useState(null);
@@ -17,7 +43,7 @@ const UploadForm = () => {
 
   const handleDragOver = (e) => { e.preventDefault(); setIsDragging(true); };
   const handleDragLeave = () => setIsDragging(false);
-  
+
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDragging(false);
@@ -26,10 +52,16 @@ const UploadForm = () => {
 
   const handleFileChange = (e) => {
     if (e.target.files?.length) handleFileSelection(e.target.files[0]);
+    e.target.value = '';
   };
 
   const handleFileSelection = (selectedFile) => {
-    if (selectedFile.type.includes('pdf') || selectedFile.type.includes('word') || selectedFile.name.endsWith('.docx') || selectedFile.name.endsWith('.pdf')) {
+    if (
+      selectedFile.type.includes('pdf') ||
+      selectedFile.type.includes('word') ||
+      selectedFile.name.endsWith('.docx') ||
+      selectedFile.name.endsWith('.pdf')
+    ) {
       setFile(selectedFile); setError('');
     } else {
       setError('Please upload a PDF or DOCX resume.'); setFile(null);
@@ -38,7 +70,7 @@ const UploadForm = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!file || !jobDescription) return setError('Both resume and job description are required.');
+    if (!file || !jobDescription) return setError('Both a resume and a job description are required.');
     setIsAnalyzing(true); setError('');
 
     const formData = new FormData();
@@ -47,7 +79,7 @@ const UploadForm = () => {
 
     try {
       const response = await axios.post('/api/analyze', formData, {
-        headers: { 
+        headers: {
           'Content-Type': 'multipart/form-data',
           'Authorization': `Bearer ${localStorage.getItem('token')}`
         }
@@ -55,170 +87,183 @@ const UploadForm = () => {
       localStorage.setItem('latest_analysis', JSON.stringify(response.data));
       navigate('/dashboard', { state: { result: response.data } });
     } catch (err) {
-      setError(err.response?.data?.error || 'Analysis failed. Connection offline.');
+      setError(err.response?.data?.error || 'Analysis failed. Please check your connection and try again.');
     } finally { setIsAnalyzing(false); }
   };
 
-  const { theme } = useTheme();
-  const isCyberTheme = ['cyber-neon', 'aurora-sunset', 'matrix-green', 'solar-flares'].includes(theme);
+  const openPicker = () => fileInputRef.current?.click();
+  const wordCount = jobDescription.trim() ? jobDescription.trim().split(/\s+/).length : 0;
+  const ready = Boolean(file && jobDescription.trim());
 
   return (
-    <div className="page-wrapper" style={{ minHeight: 'auto' }}>
-      {isCyberTheme && (
-        <>
-          <ParticleNetwork />
-          <GridBackground />
-          <div className="scanline-overlay"></div>
-        </>
-      )}
-      
-      {/* Hero Section */}
-      <div className="text-center" style={{ maxWidth: '800px', margin: '3rem auto 4rem auto', position: 'relative', zIndex: 10 }}>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', background: 'var(--primary-light)', color: 'var(--primary-color)', padding: '0.35rem 0.75rem', borderRadius: '20px', fontSize: '0.85rem', fontWeight: 600, marginBottom: '1.5rem', border: '1px solid rgba(99,102,241,0.15)' }}>
-          <Sparkles size={14} /> Next-Gen Semantic ATS Matching
-        </div>
-        
-        <h1 style={{ fontSize: '3rem', fontWeight: 800, letterSpacing: '-0.04em', margin: '0 0 1.25rem 0', lineHeight: '1.15' }}>
-          Evaluate Your Resume Against <span style={{ background: 'linear-gradient(to right, var(--primary-color), #a855f7)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>Target Roles</span> Instantly
+    <div className="animate-fade-up">
+      {/* Hero */}
+      <section className="mx-auto max-w-3xl pt-4 pb-10 text-center sm:pt-10 sm:pb-14">
+        <Badge variant="outline" size="lg" className="mb-6 gap-1.5 bg-card/60 pl-1.5 font-normal text-muted-foreground shadow-xs backdrop-blur">
+          <span className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-2 py-0.5 text-xs font-medium text-brand">
+            <Sparkles /> New
+          </span>
+          Semantic ATS matching, powered by Gemini
+        </Badge>
+        <h1 className="text-4xl font-semibold tracking-[-0.035em] text-balance sm:text-6xl sm:leading-[1.05]">
+          Know exactly how your resume{' '}
+          <span className="font-serif font-normal italic tracking-normal text-brand">fits</span> the role.
         </h1>
-        
-        <p className="text-muted" style={{ fontSize: '1.1rem', maxWidth: '600px', margin: '0 auto', lineHeight: '1.6' }}>
-          Upload your CV and specify the job criteria. Our AI scoring engine evaluates alignment probability and generates actionable optimization steps.
+        <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
+          Upload your CV, paste the job description, and get a match score with the exact skills and
+          changes that will move it up.
         </p>
-      </div>
+        <ol className="mt-8 hidden items-center justify-center gap-3 text-[13px] text-muted-foreground sm:flex">
+          {STEPS.map((step, i) => (
+            <li key={step} className="flex items-center gap-3">
+              <span className="flex items-center gap-2">
+                <span className="flex size-5 items-center justify-center rounded-full border bg-card font-mono text-[11px] text-foreground">
+                  {i + 1}
+                </span>
+                {step}
+              </span>
+              {i < STEPS.length - 1 && <span className="h-px w-8 bg-border" />}
+            </li>
+          ))}
+        </ol>
+      </section>
 
-      {/* Main Grid: Upload resume + paste job description */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '2rem', marginBottom: '3rem' }}>
-        
-        {/* Resume upload Card */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minHeight: '340px' }}>
-          <div>
-            <h2 className="card-title" style={{ borderBottom: 'none', marginBottom: '0.5rem' }}>
-              <FileText size={20} className="text-primary" /> Candidate Resume
-            </h2>
-            <p className="text-muted" style={{ fontSize: '0.85rem', margin: '0 0 1.5rem 0' }}>
-              Upload your latest curriculum vitae in PDF or Word format.
-            </p>
+      {/* Composer */}
+      <form
+        onSubmit={handleSubmit}
+        className="relative mx-auto max-w-5xl rounded-2xl border bg-card shadow-xl shadow-black/[0.04] ring-1 ring-black/[0.02] dark:shadow-black/40"
+      >
+        <div className="grid md:grid-cols-2">
+          {/* Resume */}
+          <div className="flex flex-col gap-4 p-5 sm:p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="flex items-center gap-2 text-[15px] font-semibold">
+                  <FileText className="size-4 text-muted-foreground" /> Resume
+                </h2>
+                <p className="mt-0.5 text-[13px] text-muted-foreground">PDF or DOCX, up to 5 MB</p>
+              </div>
+              {file && <Badge variant="success"><CheckCircle2 /> Ready</Badge>}
+            </div>
+
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label="Upload resume file"
+              onClick={openPicker}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPicker(); }
+              }}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className={cn(
+                'group flex min-h-64 flex-1 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-10 text-center transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/30',
+                isDragging
+                  ? 'border-brand bg-brand/[0.06]'
+                  : file
+                    ? 'border-success/40 bg-success/[0.04]'
+                    : 'bg-muted/40 hover:border-foreground/25 hover:bg-muted/70'
+              )}
+            >
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+                accept=".pdf,.doc,.docx"
+                hidden
+              />
+              {file ? (
+                <div className="flex w-full max-w-xs items-center gap-3 rounded-xl border bg-card p-3 text-left shadow-xs">
+                  <IconTile icon={FileText} tone="success" size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium">{file.name}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {(file.size / 1024 / 1024).toFixed(2)} MB · click to replace
+                    </div>
+                  </div>
+                  <Button
+                    variant="muted"
+                    size="icon-sm"
+                    aria-label="Remove file"
+                    onClick={(e) => { e.stopPropagation(); setFile(null); }}
+                  >
+                    <X />
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <div className="mb-4 flex size-12 items-center justify-center rounded-2xl border bg-card shadow-xs transition-transform duration-300 group-hover:-translate-y-0.5">
+                    <UploadCloud className="size-5 text-muted-foreground" />
+                  </div>
+                  <div className="text-sm font-medium">
+                    {isDragging ? 'Drop to upload' : 'Drop your resume here'}
+                  </div>
+                  <div className="mt-1 text-[13px] text-muted-foreground">
+                    or <span className="font-medium text-foreground underline underline-offset-4">browse files</span>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-          
-          <div 
-            onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}
-            onClick={() => fileInputRef.current?.click()}
-            style={{
-              border: `2px dashed ${isDragging ? 'var(--primary-color)' : 'var(--border-color)'}`,
-              borderRadius: 'var(--radius-md)', padding: '2.5rem 1.5rem', textAlign: 'center',
-              cursor: 'pointer', background: isDragging ? 'var(--primary-light)' : 'rgba(0,0,0,0.05)',
-              transition: 'var(--transition)',
-              flex: 1,
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'center',
-              alignItems: 'center'
-            }}
-          >
-            <input type="file" ref={fileInputRef} onChange={handleFileChange} accept=".pdf,.doc,.docx" hidden />
-            {file ? (
+
+          {/* Job description */}
+          <div className="flex flex-col gap-4 border-t p-5 sm:p-6 md:border-t-0 md:border-l">
+            <div className="flex items-center justify-between">
               <div>
-                <FileText size={42} className="text-success" style={{ margin: '0 auto 0.75rem' }} />
-                <div style={{ fontWeight: 600, color: 'var(--text-color)', fontSize: '0.95rem' }}>{file.name}</div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>{(file.size/1024/1024).toFixed(2)} MB</div>
+                <h2 className="flex items-center gap-2 text-[15px] font-semibold">
+                  <Briefcase className="size-4 text-muted-foreground" /> Job description
+                </h2>
+                <p className="mt-0.5 text-[13px] text-muted-foreground">Responsibilities, requirements, key skills</p>
               </div>
-            ) : (
-              <div>
-                <UploadCloud size={42} className="text-muted" style={{ margin: '0 auto 0.75rem' }} />
-                <div style={{ fontWeight: 600, color: 'var(--text-color)', fontSize: '0.95rem', marginBottom: '0.25rem' }}>Drag & Drop file here</div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Supports PDF, DOCX (Max 5MB)</div>
-              </div>
-            )}
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">{wordCount} words</span>
+            </div>
+            <Textarea
+              aria-label="Job description"
+              className="min-h-64 flex-1 resize-none bg-muted/40 dark:bg-muted/40"
+              placeholder="Paste the full job posting here…"
+              value={jobDescription}
+              onChange={(e) => setJobDescription(e.target.value)}
+            />
           </div>
         </div>
 
-        {/* Job Description Card */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', minHeight: '340px' }}>
-          <div>
-            <h2 className="card-title" style={{ borderBottom: 'none', marginBottom: '0.5rem' }}>
-              <Briefcase size={20} className="text-primary" /> Target Specification
-            </h2>
-            <p className="text-muted" style={{ fontSize: '0.85rem', margin: '0 0 1.5rem 0' }}>
-              Paste the target job description or core competency criteria.
-            </p>
-          </div>
-          <textarea
-            className="form-control"
-            style={{ flex: 1, resize: 'none', minHeight: '150px', background: 'rgba(0,0,0,0.05)' }}
-            placeholder="Requirements, responsibilities, or key technology skills required for the position..."
-            value={jobDescription}
-            onChange={(e) => setJobDescription(e.target.value)}
-          />
+        <div className="flex flex-col gap-3 border-t bg-muted/30 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 rounded-b-2xl">
+          <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
+            <Lock className="size-3.5" /> Your documents are only used to generate this report.
+          </p>
+          <Button type="submit" size="lg" disabled={!ready || isAnalyzing} className="w-full sm:w-auto">
+            {isAnalyzing ? <Spinner /> : <ScanSearch />}
+            {isAnalyzing ? 'Analyzing…' : 'Analyze match'}
+            {!isAnalyzing && <ArrowRight className="-mr-1 opacity-60" />}
+          </Button>
         </div>
-      </div>
+      </form>
 
       {error && (
-        <div style={{ background: 'var(--danger-light)', border: '1px solid rgba(244, 63, 94, 0.2)', color: 'var(--danger)', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '3rem', textAlign: 'center', fontWeight: 500, fontSize: '0.9rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-          <AlertCircle size={18} /> {error}
+        <div className="mx-auto mt-4 max-w-5xl">
+          <Alert variant="destructive">{error}</Alert>
         </div>
       )}
 
-      {/* Submit Button wrapper */}
-      <div className="text-center" style={{ marginBottom: '5rem' }}>
-        <button 
-          className="btn btn-primary" 
-          style={{ padding: '0.85rem 3rem', fontSize: '1.05rem', minWidth: '240px' }} 
-          onClick={handleSubmit} 
-          disabled={!file || !jobDescription || isAnalyzing}
-        >
-          {isAnalyzing ? (
-            <>
-              <Loader2 className="spin" size={18} />
-              ANALYZING DRAFT...
-            </>
-          ) : (
-            <>
-              <Target size={18} />
-              Analyze Alignment
-            </>
-          )}
-        </button>
-      </div>
-
-      {/* Beautiful Features section */}
-      <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '4rem', paddingBottom: '4rem' }}>
-        <h3 className="text-center" style={{ marginBottom: '3rem', fontSize: '1.75rem', fontWeight: 800 }}>Engine Capabilities</h3>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '2rem' }}>
-          
-          <div className="card" style={{ padding: '1.5rem' }}>
-            <Target size={24} className="text-primary" style={{ marginBottom: '1rem' }} />
-            <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '1.1rem' }}>Semantic Match Engine</h4>
-            <p className="text-muted" style={{ fontSize: '0.85rem', margin: 0 }}>
-              Calculates keyword relevance, skill alignment, and domain context match probabilities rather than simple text string matches.
-            </p>
-          </div>
-
-          <div className="card" style={{ padding: '1.5rem' }}>
-            <Award size={24} className="text-primary" style={{ marginBottom: '1rem' }} />
-            <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '1.1rem' }}>SaaS Sandbox Optimizer</h4>
-            <p className="text-muted" style={{ fontSize: '0.85rem', margin: 0 }}>
-              Provides a split-pane interactive workspace to edit resume text directly, generate custom bullet points, and check score changes.
-            </p>
-          </div>
-
-          <div className="card" style={{ padding: '1.5rem' }}>
-            <Shield size={24} className="text-primary" style={{ marginBottom: '1rem' }} />
-            <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '1.1rem' }}>Bypass ATS Filters</h4>
-            <p className="text-muted" style={{ fontSize: '0.85rem', margin: 0 }}>
-              Evaluates formatting issues, missing core capabilities, and structure standards to maximize chances of reaching recruiters.
-            </p>
-          </div>
-
+      {/* Features */}
+      <section className="mx-auto mt-24 max-w-5xl sm:mt-32">
+        <div className="mb-10 max-w-2xl">
+          <p className="text-[13px] font-medium text-brand">Why Resume AI</p>
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
+            Built around how candidates are actually screened.
+          </h2>
         </div>
-      </div>
-
-      {/* CSS Utility spinner */}
-      <style>{`
-        @keyframes spin { 100% { transform: rotate(360deg); } }
-        .spin { animation: spin 1s linear infinite; }
-      `}</style>
-
+        <div className="grid gap-px overflow-hidden rounded-2xl border bg-border md:grid-cols-3">
+          {FEATURES.map(({ icon, title, body }) => (
+            <div key={title} className="bg-card p-6 sm:p-7">
+              <IconTile icon={icon} size="sm" />
+              <h3 className="mt-5 text-[15px] font-semibold">{title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{body}</p>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 };
