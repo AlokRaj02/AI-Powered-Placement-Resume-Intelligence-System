@@ -1,6 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { MessageSquare, X, Send, Bot, User, Sparkles } from 'lucide-react';
+import { ArrowUp, MessageCircle, Sparkles, X } from 'lucide-react';
 import axios from 'axios';
+import { Button } from './ui/button';
+import { cn } from '@/lib/utils';
+
+const SUGGESTIONS = [
+  'How does ATS scoring work?',
+  'What can the optimizer do?',
+  'What is the tech stack of this app?',
+  'Give me a professional resume tip.',
+];
 
 const ChatWidget = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -8,290 +17,159 @@ const ChatWidget = () => {
   const [messages, setMessages] = useState([
     {
       sender: 'bot',
-      text: 'Hi there! 👋 I am your Resume AI Assistant. Ask me anything about how this application works, how to optimize your resume in the Sandbox, or general ATS optimization tips!'
-    }
+      text: "Hi! I'm your Resume AI assistant. Ask me how the app works, how to use the optimizer, or for general ATS tips.",
+    },
   ]);
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef(null);
-
-  // Auto scroll to bottom
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
+  const inputRef = useRef(null);
 
   useEffect(() => {
     if (isOpen) {
-      scrollToBottom();
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, isOpen]);
 
-  // Suggestions list
-  const suggestions = [
-    'How does ATS scoring work?',
-    'What features are in the Optimizer Sandbox?',
-    'What is the tech stack of this app?',
-    'Give me a professional resume tip.'
-  ];
+  useEffect(() => {
+    if (isOpen) inputRef.current?.focus();
+    const onKey = (e) => e.key === 'Escape' && setIsOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen]);
 
-  // Send message
   const handleSend = async (textToSend) => {
     const text = textToSend || message;
     if (!text.trim()) return;
 
-    // Add user message
-    const userMsg = { sender: 'user', text };
-    setMessages(prev => [...prev, userMsg]);
+    setMessages((prev) => [...prev, { sender: 'user', text }]);
     setMessage('');
     setIsLoading(true);
 
     try {
       const response = await axios.post('/api/chat', {
         message: text,
-        history: messages.slice(1) // exclude welcome message
+        history: messages.slice(1), // exclude welcome message
       });
-
-      // Add bot response
-      const botMsg = { sender: 'bot', text: response.data.text };
-      setMessages(prev => [...prev, botMsg]);
+      setMessages((prev) => [...prev, { sender: 'bot', text: response.data.text }]);
     } catch (err) {
       console.error(err);
-      const errorMsg = { sender: 'bot', text: 'Sorry, I am having trouble connecting to the system core. Please check your connection.' };
-      setMessages(prev => [...prev, errorMsg]);
+      setMessages((prev) => [
+        ...prev,
+        { sender: 'bot', text: "Sorry — I couldn't reach the assistant right now. Please try again in a moment." },
+      ]);
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div style={{ position: 'fixed', bottom: '1.5rem', right: '1.5rem', zIndex: 9999, fontFamily: 'var(--font-secondary)' }}>
-      
-      {/* Floating Toggle Button */}
-      {!isOpen && (
-        <button
-          onClick={() => setIsOpen(true)}
-          className="btn btn-primary"
-          style={{
-            width: '56px',
-            height: '56px',
-            borderRadius: '50%',
-            padding: '0',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: '0 4px 20px rgba(99, 102, 241, 0.4)',
-            transition: 'var(--transition)'
-          }}
-          onMouseEnter={(e) => e.currentTarget.style.transform = 'scale(1.05)'}
-          onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
-        >
-          <MessageSquare size={24} />
-        </button>
-      )}
-
-      {/* Chat Window Panel */}
+    <div className="fixed right-4 bottom-4 z-40 flex flex-col items-end gap-3 sm:right-6 sm:bottom-6">
       {isOpen && (
-        <div 
-          className="card animate-fade-in"
-          style={{
-            width: '360px',
-            height: '480px',
-            padding: '0',
-            display: 'flex',
-            flexDirection: 'column',
-            boxShadow: '0 12px 40px rgba(0, 0, 0, 0.25)',
-            border: '1px solid var(--border-color)',
-            background: 'var(--card-bg)'
-          }}
+        <section
+          aria-label="Resume AI assistant"
+          className="flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2rem)] origin-bottom-right animate-pop-in flex-col overflow-hidden rounded-2xl border bg-popover text-popover-foreground shadow-2xl shadow-black/15 sm:w-[380px]"
         >
-          {/* Header */}
-          <div 
-            style={{ 
-              display: 'flex', 
-              justifyContent: 'space-between', 
-              alignItems: 'center', 
-              padding: '0.85rem 1.25rem', 
-              borderBottom: '1px solid var(--border-color)',
-              background: 'rgba(0,0,0,0.05)'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--success)' }}></div>
-              <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                  Resume AI Assistant <Sparkles size={12} className="text-primary" />
-                </div>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Online & Ready</div>
+          <header className="flex items-center gap-3 border-b px-4 py-3">
+            <div className="flex size-8 items-center justify-center rounded-lg bg-linear-to-br from-brand/80 to-brand text-white">
+              <Sparkles className="size-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold">Resume AI assistant</div>
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span className="size-1.5 rounded-full bg-success" /> Online
               </div>
             </div>
-            <button 
-              onClick={() => setIsOpen(false)}
-              style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '0.25rem' }}
-            >
-              <X size={16} />
-            </button>
-          </div>
+            <Button variant="muted" size="icon-sm" onClick={() => setIsOpen(false)} aria-label="Close assistant">
+              <X />
+            </Button>
+          </header>
 
-          {/* Messages Area */}
-          <div style={{ flex: 1, overflowY: 'auto', padding: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div className="scrollbar-thin flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-4" aria-live="polite">
             {messages.map((msg, idx) => (
-              <div 
-                key={idx} 
-                style={{ 
-                  display: 'flex', 
-                  gap: '0.5rem', 
-                  flexDirection: msg.sender === 'user' ? 'row-reverse' : 'row',
-                  alignItems: 'flex-start'
-                }}
-              >
-                {/* Avatar */}
-                <div 
-                  style={{ 
-                    width: '28px', 
-                    height: '28px', 
-                    borderRadius: '50%', 
-                    display: 'flex', 
-                    alignItems: 'center', 
-                    justifyContent: 'center',
-                    background: msg.sender === 'user' ? 'var(--primary-light)' : 'var(--border-color)',
-                    color: msg.sender === 'user' ? 'var(--primary-color)' : 'var(--text-color)',
-                    flexShrink: 0
-                  }}
-                >
-                  {msg.sender === 'user' ? <User size={14} /> : <Bot size={14} />}
-                </div>
-
-                {/* Bubble */}
-                <div 
-                  style={{ 
-                    maxWidth: '75%', 
-                    padding: '0.65rem 0.85rem', 
-                    borderRadius: '12px',
-                    fontSize: '0.85rem',
-                    lineHeight: '1.4',
-                    background: msg.sender === 'user' ? 'var(--primary-color)' : 'var(--border-color)',
-                    color: msg.sender === 'user' ? '#ffffff' : 'var(--text-color)',
-                    borderTopRightRadius: msg.sender === 'user' ? '2px' : '12px',
-                    borderTopLeftRadius: msg.sender === 'bot' ? '2px' : '12px',
-                    whiteSpace: 'pre-wrap',
-                    textAlign: 'left'
-                  }}
+              <div key={idx} className={cn('flex', msg.sender === 'user' ? 'justify-end' : 'justify-start')}>
+                <div
+                  className={cn(
+                    'max-w-[85%] rounded-2xl px-3.5 py-2 text-[13.5px] leading-relaxed whitespace-pre-wrap',
+                    msg.sender === 'user'
+                      ? 'rounded-br-md bg-primary text-primary-foreground'
+                      : 'rounded-bl-md bg-muted text-foreground'
+                  )}
                 >
                   {msg.text}
                 </div>
               </div>
             ))}
 
-            {/* Typing Loader */}
             {isLoading && (
-              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start' }}>
-                <div style={{ width: '28px', height: '28px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--border-color)', color: 'var(--text-color)' }}>
-                  <Bot size={14} />
-                </div>
-                <div style={{ background: 'var(--border-color)', padding: '0.65rem 1rem', borderRadius: '12px', borderTopLeftRadius: '2px' }}>
-                  <div style={{ display: 'flex', gap: '0.25rem', alignItems: 'center', height: '14px' }}>
-                    <div className="dot" style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--text-muted)', animation: 'bounce 1.4s infinite ease-in-out' }}></div>
-                    <div className="dot" style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--text-muted)', animation: 'bounce 1.4s infinite ease-in-out 0.2s' }}></div>
-                    <div className="dot" style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--text-muted)', animation: 'bounce 1.4s infinite ease-in-out 0.4s' }}></div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Suggestion Chips */}
-            {messages.length === 1 && !isLoading && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.5rem' }}>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textAlign: 'left', fontWeight: 500 }}>Common Questions:</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', alignItems: 'flex-start' }}>
-                  {suggestions.map((sug, sIdx) => (
-                    <button
-                      key={sIdx}
-                      onClick={() => handleSend(sug)}
-                      style={{
-                        background: 'transparent',
-                        border: '1px solid var(--border-color)',
-                        borderRadius: '16px',
-                        padding: '0.35rem 0.75rem',
-                        fontSize: '0.75rem',
-                        color: 'var(--primary-color)',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        transition: 'var(--transition)'
-                      }}
-                      onMouseEnter={(e) => {
-                        e.currentTarget.style.background = 'var(--primary-light)';
-                        e.currentTarget.style.borderColor = 'var(--primary-color)';
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.background = 'transparent';
-                        e.currentTarget.style.borderColor = 'var(--border-color)';
-                      }}
-                    >
-                      {sug}
-                    </button>
+              <div className="flex">
+                <div className="flex items-center gap-1 rounded-2xl rounded-bl-md bg-muted px-3.5 py-3">
+                  {[0, 0.15, 0.3].map((d) => (
+                    <span
+                      key={d}
+                      className="size-1.5 animate-typing rounded-full bg-muted-foreground"
+                      style={{ animationDelay: `${d}s` }}
+                    />
                   ))}
                 </div>
               </div>
             )}
 
+            {messages.length === 1 && !isLoading && (
+              <div className="mt-2 grid gap-1.5">
+                <div className="text-xs font-medium text-muted-foreground">Try asking</div>
+                {SUGGESTIONS.map((sug) => (
+                  <button
+                    key={sug}
+                    type="button"
+                    onClick={() => handleSend(sug)}
+                    className="w-fit cursor-pointer rounded-full border bg-card px-3 py-1.5 text-left text-xs transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/30"
+                  >
+                    {sug}
+                  </button>
+                ))}
+              </div>
+            )}
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Footer Input Area */}
-          <form 
+          <form
             onSubmit={(e) => { e.preventDefault(); handleSend(); }}
-            style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
-              padding: '0.75rem 1rem', 
-              borderTop: '1px solid var(--border-color)',
-              background: 'rgba(0,0,0,0.02)'
-            }}
+            className="border-t p-3"
           >
-            <input
-              type="text"
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Ask a question..."
-              disabled={isLoading}
-              style={{
-                flex: 1,
-                border: 'none',
-                background: 'transparent',
-                fontSize: '0.85rem',
-                color: 'var(--text-color)',
-                outline: 'none',
-                padding: '0.25rem 0'
-              }}
-            />
-            <button
-              type="submit"
-              disabled={!message.trim() || isLoading}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: message.trim() ? 'var(--primary-color)' : 'var(--text-muted)',
-                cursor: message.trim() ? 'pointer' : 'default',
-                padding: '0.25rem',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}
-            >
-              <Send size={16} />
-            </button>
+            <div className="flex items-center gap-2 rounded-xl border bg-card px-3 py-1.5 transition-shadow focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20 dark:bg-white/[0.025]">
+              <input
+                ref={inputRef}
+                type="text"
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder="Ask a question…"
+                aria-label="Message"
+                disabled={isLoading}
+                className="h-8 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
+              />
+              <Button
+                type="submit"
+                size="icon-sm"
+                className="size-7 rounded-lg"
+                disabled={!message.trim() || isLoading}
+                aria-label="Send"
+              >
+                <ArrowUp />
+              </Button>
+            </div>
           </form>
-
-        </div>
+        </section>
       )}
 
-      {/* Dot bouncing styles */}
-      <style dangerouslySetInnerHTML={{__html: `
-        @keyframes bounce {
-          0%, 80%, 100% { transform: scale(0); }
-          40% { transform: scale(1.0); }
-        }
-      `}} />
-
+      <button
+        type="button"
+        onClick={() => setIsOpen((o) => !o)}
+        aria-label={isOpen ? 'Close assistant' : 'Open assistant'}
+        aria-expanded={isOpen}
+        className="flex size-12 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-black/20 ring-1 ring-black/5 transition-transform outline-none hover:scale-105 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95"
+      >
+        {isOpen ? <X className="size-5" /> : <MessageCircle className="size-5" />}
+      </button>
     </div>
   );
 };
