@@ -254,22 +254,31 @@ def create_jwt_token(user_id, role: str, email: str, name: str, expires_days: in
     return jwt.encode(payload, settings.JWT_SECRET, algorithm='HS256')
 
 
-def get_request_user(request) -> tuple[dict | None, dict | None]:
+def decode_bearer_token(request) -> tuple[dict | None, str | None]:
     """
-    Decode Bearer JWT and look up user in MongoDB 'users' (or 'admins') collection.
-    Matches optionalAuth in Express middleware/auth.js.
+    Extract and decode the Bearer JWT from the Authorization header.
+    Returns (decoded_payload, error_kind) where error_kind is None, 'missing', or 'invalid'.
     """
     auth_header = request.headers.get('Authorization', '')
     if not auth_header.startswith('Bearer '):
-        return None, None
+        return None, 'missing'
 
     token = auth_header.split(' ', 1)[1].strip()
     if not token or token in ('null', 'undefined'):
-        return None, None
+        return None, 'missing'
 
     try:
-        decoded = jwt.decode(token, settings.JWT_SECRET, algorithms=['HS256'])
+        return jwt.decode(token, settings.JWT_SECRET, algorithms=['HS256']), None
     except jwt.InvalidTokenError:
+        return None, 'invalid'
+
+
+def get_request_user(request) -> tuple[dict | None, dict | None]:
+    """
+    Decode Bearer JWT and look up user in MongoDB 'users' (or 'admins') collection.
+    """
+    decoded, err = decode_bearer_token(request)
+    if err or not decoded:
         return None, None
 
     user_doc = None
@@ -307,11 +316,16 @@ def send_otp_email(to_email: str, otp: str, is_admin: bool = False) -> bool:
         f"Your Authorization OTP is: {otp}\n\n"
         f"This OTP expires in 10 minutes."
     )
-    send_mail(
-        subject=subject,
-        message=message,
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[to_email],
-        fail_silently=False,
-    )
-    return True
+    try:
+        send_mail(
+            subject=subject,
+            message=message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[to_email],
+            fail_silently=False,
+        )
+        return True
+    except Exception as exc:
+        print(f"[AUTH] SMTP delivery failed for {to_email}: {exc}. Falling back to demo OTP.")
+        print(f"[AUTH] Reset OTP for {to_email}: {otp}")
+        return False

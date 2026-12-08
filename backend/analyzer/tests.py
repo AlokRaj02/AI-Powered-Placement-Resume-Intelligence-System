@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from bson import ObjectId
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .mongo import clear_test_db, set_test_db
@@ -101,6 +101,7 @@ class _InMemoryMongoDB:
         return self._cols[name]
 
 
+@override_settings(EMAIL_HOST_USER='', EMAIL_HOST_PASSWORD='')
 class AnalyzerMongoAPITests(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -309,3 +310,36 @@ class AnalyzerMongoAPITests(TestCase):
         )
         self.assertEqual(chat_res.status_code, 200)
         self.assertIn('upload a PDF', chat_res.data['text'])
+
+    @override_settings(EMAIL_HOST_USER='bad@example.com', EMAIL_HOST_PASSWORD='badpassword')
+    @patch('analyzer.utils.send_mail', side_effect=RuntimeError('535 BadCredentials'))
+    def test_forgot_password_falls_back_when_smtp_fails(self, mock_send_mail):
+        self.client.post(
+            '/api/auth/register',
+            {
+                'username': 'ResetUser',
+                'email': 'resetuser@example.com',
+                'password': 'oldpassword123',
+                'phone_number': '1234567890',
+            },
+            format='json',
+        )
+
+        forgot = self.client.post('/api/auth/forgot-password', {'email': 'resetuser@example.com'}, format='json')
+        self.assertEqual(forgot.status_code, 200)
+        self.assertTrue(forgot.data.get('demoOtp'))
+        mock_send_mail.assert_called_once()
+
+        reset = self.client.post(
+            '/api/auth/reset-password',
+            {'email': 'resetuser@example.com', 'otp': forgot.data['demoOtp'], 'newPassword': 'newpassword789'},
+            format='json',
+        )
+        self.assertEqual(reset.status_code, 200)
+
+        relogin = self.client.post(
+            '/api/auth/login',
+            {'email': 'resetuser@example.com', 'password': 'newpassword789', 'loginAsRole': 'user'},
+            format='json',
+        )
+        self.assertEqual(relogin.status_code, 200)

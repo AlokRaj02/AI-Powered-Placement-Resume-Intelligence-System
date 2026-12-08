@@ -1,12 +1,10 @@
 import csv
 import datetime
 import io
-import os
 import re
-import jwt
 
 from django.conf import settings
-from django.db.models import Avg, Count, Q
+from django.db.models import Avg
 from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -21,10 +19,10 @@ from analyzer.mongo import (
     users_col,
     verify_password,
 )
+from analyzer.utils import create_jwt_token, decode_bearer_token
 from .models import (
     DriveApplication,
     EligibilityResult,
-    PlacementAdminAccount,
     PlacementDrive,
     PreparationPlan,
     ReadinessAnalysis,
@@ -34,7 +32,6 @@ from .models import (
 from .serializers import (
     DriveApplicationSerializer,
     EligibilityResultSerializer,
-    PlacementAdminAccountSerializer,
     PlacementDriveSerializer,
     PreparationPlanSerializer,
     ReadinessAnalysisSerializer,
@@ -64,82 +61,192 @@ def parse_list_field(val, default=None):
 
 
 def verify_admin_request(request):
-    auth_header = request.headers.get('Authorization', '')
-    if not auth_header.startswith('Bearer '):
+    decoded, err = decode_bearer_token(request)
+    if err == 'missing':
         return None, Response({'error': 'Access denied. Placement Authority authorization token required.'}, status=status.HTTP_401_UNAUTHORIZED)
-    token = auth_header.split(' ', 1)[1].strip()
-    try:
-        decoded = jwt.decode(token, settings.JWT_SECRET, algorithms=['HS256'])
-        if decoded.get('role') != 'admin':
-            return None, Response({'error': 'Forbidden. Placement Authority privileges required.'}, status=status.HTTP_403_FORBIDDEN)
-        return decoded, None
-    except jwt.InvalidTokenError:
+    if err or not decoded:
         return None, Response({'error': 'Invalid or expired authority session token.'}, status=status.HTTP_401_UNAUTHORIZED)
+    if decoded.get('role') != 'admin':
+        return None, Response({'error': 'Forbidden. Placement Authority privileges required.'}, status=status.HTTP_403_FORBIDDEN)
+    return decoded, None
 
 
 def verify_student_or_admin(request, target_student_id):
-    auth_header = request.headers.get('Authorization', '')
-    if not auth_header.startswith('Bearer '):
+    decoded, err = decode_bearer_token(request)
+    if err == 'missing':
         return None, Response({'error': 'Student login required to access personal placement records.'}, status=status.HTTP_401_UNAUTHORIZED)
-    token = auth_header.split(' ', 1)[1].strip()
-    try:
-        decoded = jwt.decode(token, settings.JWT_SECRET, algorithms=['HS256'])
-        if decoded.get('role') == 'admin':
-            return decoded, None
-
-        token_ids = {
-            str(v).strip().lower()
-            for v in (decoded.get('id'), decoded.get('_id'), decoded.get('email'))
-            if v
-        }
-        if target_student_id and str(target_student_id).strip().lower() not in token_ids:
-            return None, Response(
-                {'error': 'Forbidden. Students can only access and manage their own placement profile.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        return decoded, None
-    except jwt.InvalidTokenError:
+    if err or not decoded:
         return None, Response({'error': 'Invalid or expired student session token.'}, status=status.HTTP_401_UNAUTHORIZED)
+    if decoded.get('role') == 'admin':
+        return decoded, None
+
+    token_ids = {
+        str(v).strip().lower()
+        for v in (decoded.get('id'), decoded.get('_id'), decoded.get('email'))
+        if v
+    }
+    if target_student_id and str(target_student_id).strip().lower() not in token_ids:
+        return None, Response(
+            {'error': 'Forbidden. Students can only access and manage their own placement profile.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return decoded, None
+
+
+DEFAULT_PLACEMENT_DRIVES = [
+    # Tech Companies
+    {
+        'company_name': 'Google',
+        'role_title': 'Software Development Engineer (SDE-1)',
+        'description': 'Core software engineering position focusing on scalable systems, algorithms, and Java/C++.',
+        'eligibility_departments': ['Computer Science', 'Information Technology'],
+        'min_cgpa': 7.5,
+        'package_lpa': 28.0,
+        'mandatory_skills': ['Java', 'SQL', 'Problem Solving'],
+        'preferred_skills': ['Spring Boot', 'Distributed Systems', 'Docker'],
+    },
+    {
+        'company_name': 'Amazon',
+        'role_title': 'Full Stack Web Developer',
+        'description': 'Full stack development role requiring expertise in React, Node.js, and SQL databases.',
+        'eligibility_departments': ['Computer Science', 'Information Technology', 'Electronics'],
+        'min_cgpa': 7.0,
+        'package_lpa': 24.0,
+        'mandatory_skills': ['JavaScript', 'React', 'Node.js', 'SQL'],
+        'preferred_skills': ['MongoDB', 'AWS', 'TypeScript'],
+    },
+    {
+        'company_name': 'Microsoft',
+        'role_title': 'Data & AI Engineer',
+        'description': 'Role focusing on SQL database architectures, Python data pipelines, and machine learning models.',
+        'eligibility_departments': ['Computer Science', 'Data Science', 'Information Technology'],
+        'min_cgpa': 8.0,
+        'package_lpa': 30.0,
+        'mandatory_skills': ['Python', 'SQL', 'Machine Learning'],
+        'preferred_skills': ['PyTorch', 'PowerBI', 'PostgreSQL'],
+    },
+    {
+        'company_name': 'Flipkart',
+        'role_title': 'Backend Software Engineer',
+        'description': 'Build high-throughput distributed e-commerce microservices, REST APIs, and low-latency caching layers.',
+        'eligibility_departments': ['Computer Science', 'Information Technology', 'Electronics'],
+        'min_cgpa': 7.0,
+        'package_lpa': 22.0,
+        'mandatory_skills': ['Java', 'Spring Boot', 'SQL', 'Data Structures'],
+        'preferred_skills': ['Kafka', 'Redis', 'Docker', 'Microservices'],
+    },
+    {
+        'company_name': 'Atlassian',
+        'role_title': 'Cloud & DevOps Engineer',
+        'description': 'Automate CI/CD pipelines, Kubernetes infrastructure, and cloud reliability for global SaaS products.',
+        'eligibility_departments': ['Computer Science', 'Information Technology'],
+        'min_cgpa': 7.5,
+        'package_lpa': 26.0,
+        'mandatory_skills': ['AWS', 'Docker', 'Linux', 'Python'],
+        'preferred_skills': ['Kubernetes', 'Terraform', 'CI/CD'],
+    },
+    {
+        'company_name': 'TCS',
+        'role_title': 'Systems & Application Developer',
+        'description': 'Enterprise software development, database engineering, and cloud modernization across global client projects.',
+        'eligibility_departments': ['Computer Science', 'Information Technology', 'Electronics', 'Mechanical'],
+        'min_cgpa': 6.0,
+        'package_lpa': 7.5,
+        'mandatory_skills': ['Java', 'Python', 'SQL'],
+        'preferred_skills': ['Git', 'REST APIs', 'Problem Solving'],
+    },
+    {
+        'company_name': 'Infosys',
+        'role_title': 'Specialist Programmer (Full Stack)',
+        'description': 'Design and deliver enterprise web applications using modern JavaScript frameworks and relational databases.',
+        'eligibility_departments': ['Computer Science', 'Information Technology', 'Electronics', 'Data Science'],
+        'min_cgpa': 6.5,
+        'package_lpa': 9.5,
+        'mandatory_skills': ['JavaScript', 'React', 'SQL', 'Problem Solving'],
+        'preferred_skills': ['Node.js', 'TypeScript', 'AWS'],
+    },
+    {
+        'company_name': 'Razorpay',
+        'role_title': 'Frontend & Product Engineer',
+        'description': 'Craft responsive fintech checkout experiences, web SDKs, and high-reliability merchant dashboards.',
+        'eligibility_departments': ['Computer Science', 'Information Technology'],
+        'min_cgpa': 7.0,
+        'package_lpa': 18.0,
+        'mandatory_skills': ['React', 'JavaScript', 'TypeScript', 'HTML/CSS'],
+        'preferred_skills': ['Next.js', 'Redux', 'REST APIs'],
+    },
+    # Sales & Business Development Companies
+    {
+        'company_name': 'Salesforce',
+        'role_title': 'Associate Solutions & Tech Sales Consultant',
+        'description': 'Partner with enterprise clients on CRM product demos, technical discovery, and B2B SaaS sales cycles.',
+        'eligibility_departments': ['Computer Science', 'Information Technology', 'Business Administration', 'MBA', 'BBA'],
+        'min_cgpa': 6.5,
+        'package_lpa': 14.0,
+        'mandatory_skills': ['Communication', 'CRM', 'B2B Sales', 'Presentation'],
+        'preferred_skills': ['Salesforce', 'Lead Generation', 'Negotiation', 'SQL'],
+    },
+    {
+        'company_name': 'Zoho',
+        'role_title': 'Inside Sales & Product Specialist',
+        'description': 'Drive inbound SaaS product demos, manage customer onboarding funnels, and close SMB and mid-market deals.',
+        'eligibility_departments': ['Computer Science', 'Information Technology', 'Business Administration', 'BBA', 'Commerce'],
+        'min_cgpa': 6.0,
+        'package_lpa': 8.5,
+        'mandatory_skills': ['Communication', 'Inside Sales', 'CRM', 'Client Relationship'],
+        'preferred_skills': ['Lead Generation', 'Product Demo', 'Cold Calling'],
+    },
+    {
+        'company_name': 'Freshworks',
+        'role_title': 'Business Development Representative (SaaS Sales)',
+        'description': 'Qualify inbound and outbound enterprise SaaS leads, conduct discovery calls, and build revenue pipeline.',
+        'eligibility_departments': ['Computer Science', 'Information Technology', 'Business Administration', 'MBA', 'BBA', 'Commerce'],
+        'min_cgpa': 6.0,
+        'package_lpa': 10.0,
+        'mandatory_skills': ['B2B Sales', 'Lead Generation', 'Communication', 'Cold Calling'],
+        'preferred_skills': ['CRM', 'HubSpot', 'Negotiation'],
+    },
+    {
+        'company_name': 'Paytm',
+        'role_title': 'Key Account & Merchant Sales Executive',
+        'description': 'Expand merchant acquisition, manage B2B fintech partnerships, and achieve regional revenue targets.',
+        'eligibility_departments': ['Business Administration', 'MBA', 'BBA', 'Commerce', 'Computer Science', 'Information Technology'],
+        'min_cgpa': 6.0,
+        'package_lpa': 7.0,
+        'mandatory_skills': ['Field Sales', 'Negotiation', 'Client Relationship', 'Communication'],
+        'preferred_skills': ['Account Management', 'Excel', 'Target Achievement'],
+    },
+    {
+        'company_name': 'Zomato',
+        'role_title': 'Territory Sales & Growth Manager',
+        'description': 'Onboard restaurant partners, negotiate commercial terms, and grow hyperlocal marketplace revenue.',
+        'eligibility_departments': ['Business Administration', 'MBA', 'BBA', 'Commerce', 'Computer Science', 'Information Technology', 'Electronics'],
+        'min_cgpa': 6.0,
+        'package_lpa': 9.0,
+        'mandatory_skills': ['B2B Sales', 'Negotiation', 'Account Management', 'Communication'],
+        'preferred_skills': ['CRM', 'Data Analysis', 'Excel'],
+    },
+    {
+        'company_name': 'HubSpot',
+        'role_title': 'Inbound Sales & Revenue Operations Associate',
+        'description': 'Manage inbound revenue pipelines, advise growing businesses on CRM adoption, and close SaaS deals.',
+        'eligibility_departments': ['Business Administration', 'MBA', 'BBA', 'Commerce', 'Computer Science', 'Information Technology'],
+        'min_cgpa': 6.5,
+        'package_lpa': 12.5,
+        'mandatory_skills': ['Inbound Sales', 'CRM', 'Communication', 'Lead Generation'],
+        'preferred_skills': ['HubSpot', 'Presentation', 'Negotiation'],
+    },
+]
 
 
 def ensure_default_seed():
     if PlacementDrive.objects.count() == 0:
-        PlacementDrive.objects.create(
-            company_name='Google',
-            role_title='Software Development Engineer (SDE-1)',
-            description='Core software engineering position focusing on scalable systems, algorithms, and Java/C++.',
-            eligibility_departments=['Computer Science', 'Information Technology'],
-            min_cgpa=7.5,
-            package_lpa=28.0,
-            mandatory_skills=['Java', 'SQL', 'Problem Solving'],
-            preferred_skills=['Spring Boot', 'Distributed Systems', 'Docker'],
-            is_active=True,
-            approval_status='APPROVED',
-        )
-        PlacementDrive.objects.create(
-            company_name='Amazon',
-            role_title='Full Stack Web Developer',
-            description='Full stack development role requiring expertise in React, Node.js, and SQL databases.',
-            eligibility_departments=['Computer Science', 'Information Technology', 'Electronics'],
-            min_cgpa=7.0,
-            package_lpa=24.0,
-            mandatory_skills=['JavaScript', 'React', 'Node.js', 'SQL'],
-            preferred_skills=['MongoDB', 'AWS', 'TypeScript'],
-            is_active=True,
-            approval_status='APPROVED',
-        )
-        PlacementDrive.objects.create(
-            company_name='Microsoft',
-            role_title='Data & AI Engineer',
-            description='Role focusing on SQL database architectures, Python data pipelines, and machine learning models.',
-            eligibility_departments=['Computer Science', 'Data Science', 'Information Technology'],
-            min_cgpa=8.0,
-            package_lpa=30.0,
-            mandatory_skills=['Python', 'SQL', 'Machine Learning'],
-            preferred_skills=['PyTorch', 'PowerBI', 'PostgreSQL'],
-            is_active=True,
-            approval_status='APPROVED',
-        )
+        for drive_data in DEFAULT_PLACEMENT_DRIVES:
+            PlacementDrive.objects.create(
+                **drive_data,
+                is_active=True,
+                approval_status='APPROVED',
+            )
     if not StudentSkillProfile.objects.filter(student_id='demo_student_101').exists():
         StudentSkillProfile.objects.create(
             student_id='demo_student_101',
@@ -845,16 +952,12 @@ def admin_login(request):
             if is_from_admins:
                 admins.update_one({'_id': db_admin['_id']}, {'$set': {'last_login': now, 'updatedAt': now}})
             admin_id = str(db_admin['_id'])
-            token = jwt.encode(
-                {
-                    'id': admin_id,
-                    'role': 'admin',
-                    'email': db_admin['email'],
-                    'name': db_admin.get('username', 'Placement Officer'),
-                    'exp': now + datetime.timedelta(days=7),
-                },
-                settings.JWT_SECRET,
-                algorithm='HS256',
+            token = create_jwt_token(
+                admin_id,
+                'admin',
+                db_admin['email'],
+                db_admin.get('username', 'Placement Officer'),
+                expires_days=7,
             )
             return Response({
                 'message': 'Admin authenticated successfully via MongoDB Atlas Admins collection',
@@ -874,15 +977,12 @@ def admin_login(request):
         pass
 
     if identifier in (admin_email.lower(), 'admin', 'admin@placement.edu') and password == admin_password:
-        token = jwt.encode(
-            {
-                'role': 'admin',
-                'email': admin_email,
-                'name': 'Placement Officer',
-                'exp': now + datetime.timedelta(days=7),
-            },
-            settings.JWT_SECRET,
-            algorithm='HS256',
+        token = create_jwt_token(
+            'admin_root',
+            'admin',
+            admin_email,
+            'Placement Officer',
+            expires_days=7,
         )
         return Response({
             'message': 'Admin authenticated successfully',
